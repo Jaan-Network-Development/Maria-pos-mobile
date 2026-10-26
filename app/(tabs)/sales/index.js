@@ -1,15 +1,17 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
+import { useFocusEffect } from 'expo-router';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, SafeAreaView,
-  Modal, ScrollView, Platform,
+  StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform,
 } from 'react-native';
 import { salesApi } from '../../../src/services/api';
-import { printerService, buildReceipt } from '../../../src/services/printerService';
+import { printerService } from '../../../src/services/printerService';
+import { lineNet, money } from '../../../src/utils/format';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
+import Screen from '../../../src/components/Screen';
 
-const FILTERS = ['All', 'Today', 'Credit'];
+const FILTERS = ['All', 'Today', 'Credit', 'Refunded'];
 
 export default function SalesHistoryScreen() {
   const [sales, setSales] = useState([]);
@@ -19,6 +21,7 @@ export default function SalesHistoryScreen() {
   const [selectedSale, setSelectedSale] = useState(null);
   const [refundModalVisible, setRefundModalVisible] = useState(false);
   const [refundReason, setRefundReason] = useState('Customer Return');
+  const [refundQty, setRefundQty] = useState({}); // item id -> qty to return
   const [refunding, setRefunding] = useState(false);
   const [printing, setPrinting] = useState(false);
 
@@ -34,29 +37,30 @@ export default function SalesHistoryScreen() {
     }
   }, [search, activeFilter]);
 
-  useEffect(() => {
-    fetchSales();
-  }, [fetchSales]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchSales();
+    }, [fetchSales])
+  );
+
+  // Items still eligible for return on a sale
+  const outstanding = (sale, line) => (line.qty || 0) - ((sale.refunded_qty || {})[line.id] || 0);
+
+  const openRefund = () => {
+    const init = {};
+    (selectedSale.items || []).forEach((l) => { init[l.id] = outstanding(selectedSale, l); });
+    setRefundQty(init);
+    setRefundModalVisible(true);
+  };
+
+  const isRefundable = (sale) => sale.status !== 'refunded';
 
   // Re-print receipt
   const handleReprint = async (sale) => {
     setPrinting(true);
     try {
-      const receiptLines = buildReceipt({
-        storeName: 'MariaPOS',
-        receiptNo: `${sale.receipt_no} (REPRINT)`,
-        cashier: sale.cashier || 'Admin',
-        customerName: sale.customer_name,
-        items: sale.items || [],
-        subtotal: sale.subtotal || sale.total,
-        discountAmount: sale.discount || 0,
-        total: sale.total,
-        paymentMethod: sale.payment_method,
-        change: sale.change || 0,
-      });
-
-      await printerService.print(receiptLines);
-      Alert.alert('✅ Sent', 'Receipt sent to printer.');
+      const sent = await printerService.printSale(sale, { reprint: true });
+      if (sent) Alert.alert('✅ Sent', 'Receipt sent to printer.');
     } catch (e) {
       Alert.alert('Print Error', e.message);
     } finally {
@@ -67,14 +71,22 @@ export default function SalesHistoryScreen() {
   // Process Return / Refund
   const handleProcessRefund = async () => {
     if (!selectedSale) return;
+    const items = Object.entries(refundQty)
+      .filter(([, q]) => q > 0)
+      .map(([id, qty]) => ({ id, qty }));
+    if (items.length === 0) {
+      Alert.alert('Nothing Selected', 'Choose at least one item to return.');
+      return;
+    }
     setRefunding(true);
     try {
-      await salesApi.refund(selectedSale.id, {
-        reason: refundReason,
-        items: selectedSale.items || [],
-      });
+      const { amount } = await salesApi.refund(selectedSale.id, { reason: refundReason, items });
 
-      Alert.alert('✅ Refund Completed', 'Items returned to stock and transaction marked refunded.');
+      const sale = selectedSale;
+      const refundNote = sale.payment_method === 'Credit'
+        ? "The amount was taken off the customer's credit balance."
+        : `Give the customer ${money(amount, 2)} back.`;
+      Alert.alert('✅ Return Completed', `Items returned to stock. ${refundNote}`);
       setRefundModalVisible(false);
       setSelectedSale(null);
       fetchSales();
@@ -96,8 +108,8 @@ export default function SalesHistoryScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar style="dark" />
+    <Screen>
+      <StatusBar style="light" />
 
       {/* Header */}
       <View style={styles.header}>
@@ -154,6 +166,7 @@ export default function SalesHistoryScreen() {
           contentContainerStyle={styles.listContent}
           renderItem={({ item }) => {
             const isRefunded = item.status === 'refunded';
+            const isPartial = item.status === 'partially_refunded';
             const payColor = getPaymentBadgeColor(item.payment_method);
             const dateStr = item.created_at ? new Date(item.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '—';
 
@@ -169,7 +182,7 @@ export default function SalesHistoryScreen() {
                     <Text style={styles.dateText}>{dateStr} • {item.cashier || 'Cashier'}</Text>
                   </View>
                   <Text style={[styles.saleTotal, isRefunded && { textDecorationLine: 'line-through', color: Colors.textDisabled }]}>
-                    Rs. {parseFloat(item.total).toFixed(2)}
+                    {money(parseFloat(item.total), 2)}
                   </Text>
                 </View>
 
@@ -181,9 +194,9 @@ export default function SalesHistoryScreen() {
                     <View style={[styles.badge, { backgroundColor: payColor + '20', borderColor: payColor }]}>
                       <Text style={[styles.badgeText, { color: payColor }]}>{item.payment_method}</Text>
                     </View>
-                    {isRefunded ? (
+                    {isRefunded || isPartial ? (
                       <View style={[styles.badge, { backgroundColor: Colors.danger + '20', borderColor: Colors.danger }]}>
-                        <Text style={[styles.badgeText, { color: Colors.danger }]}>REFUNDED</Text>
+                        <Text style={[styles.badgeText, { color: Colors.danger }]}>{isPartial ? 'PARTIAL RETURN' : 'REFUNDED'}</Text>
                       </View>
                     ) : (
                       <View style={[styles.badge, { backgroundColor: Colors.success + '20', borderColor: Colors.success }]}>
@@ -218,9 +231,10 @@ export default function SalesHistoryScreen() {
                   <Text style={styles.receiptLabel}>Customer: <Text style={styles.receiptVal}>{selectedSale.customer_name || 'Walk-in'}</Text></Text>
                   <Text style={styles.receiptLabel}>Cashier: <Text style={styles.receiptVal}>{selectedSale.cashier || 'Admin'}</Text></Text>
                   <Text style={styles.receiptLabel}>Payment: <Text style={styles.receiptVal}>{selectedSale.payment_method}</Text></Text>
-                  {selectedSale.status === 'refunded' && (
+                  {(selectedSale.status === 'refunded' || selectedSale.status === 'partially_refunded') && (
                     <Text style={[styles.receiptLabel, { color: Colors.danger, fontWeight: '700' }]}>
-                      Status: REFUNDED ({selectedSale.refund_reason || 'Return'})
+                      {selectedSale.status === 'refunded' ? 'Status: REFUNDED' : 'Status: PARTIALLY RETURNED'}
+                      {' '}({money((selectedSale.refunded_amount || 0), 2)} • {selectedSale.refund_reason || 'Return'})
                     </Text>
                   )}
                 </View>
@@ -231,8 +245,10 @@ export default function SalesHistoryScreen() {
                   {(selectedSale.items || []).map((i, idx) => (
                     <View key={idx} style={styles.itemRow}>
                       <Text style={styles.itemName} numberOfLines={1}>{i.name}</Text>
-                      <Text style={styles.itemQty}>{i.qty}x</Text>
-                      <Text style={styles.itemPrice}>Rs. {(i.price * i.qty).toFixed(2)}</Text>
+                      <Text style={styles.itemQty}>
+                        {i.qty}x{((selectedSale.refunded_qty || {})[i.id] || 0) > 0 ? ` (-${selectedSale.refunded_qty[i.id]})` : ''}
+                      </Text>
+                      <Text style={styles.itemPrice}>{money(lineNet(i), 2)}</Text>
                     </View>
                   ))}
                 </View>
@@ -241,17 +257,17 @@ export default function SalesHistoryScreen() {
                 <View style={styles.totalsBox}>
                   <View style={styles.totalRow}>
                     <Text style={styles.totalLabel}>Subtotal</Text>
-                    <Text style={styles.totalVal}>Rs. {parseFloat(selectedSale.subtotal || selectedSale.total).toFixed(2)}</Text>
+                    <Text style={styles.totalVal}>{money(parseFloat(selectedSale.subtotal || selectedSale.total), 2)}</Text>
                   </View>
                   {selectedSale.discount > 0 && (
                     <View style={styles.totalRow}>
                       <Text style={styles.totalLabel}>Discount</Text>
-                      <Text style={[styles.totalVal, { color: Colors.danger }]}>-Rs. {parseFloat(selectedSale.discount).toFixed(2)}</Text>
+                      <Text style={[styles.totalVal, { color: Colors.danger }]}>-{money(parseFloat(selectedSale.discount), 2)}</Text>
                     </View>
                   )}
                   <View style={[styles.totalRow, styles.grandTotalRow]}>
                     <Text style={styles.grandTotalLabel}>TOTAL</Text>
-                    <Text style={styles.grandTotalVal}>Rs. {parseFloat(selectedSale.total).toFixed(2)}</Text>
+                    <Text style={styles.grandTotalVal}>{money(parseFloat(selectedSale.total), 2)}</Text>
                   </View>
                 </View>
               </ScrollView>
@@ -266,10 +282,10 @@ export default function SalesHistoryScreen() {
                   <Text style={styles.reprintBtnText}>🖨️ Re-Print</Text>
                 </TouchableOpacity>
 
-                {selectedSale.status !== 'refunded' && (
+                {isRefundable(selectedSale) && (
                   <TouchableOpacity
                     style={[styles.actionBtn, styles.refundBtn]}
-                    onPress={() => setRefundModalVisible(true)}
+                    onPress={openRefund}
                   >
                     <Text style={styles.refundBtnText}>↩️ Return / Void</Text>
                   </TouchableOpacity>
@@ -284,11 +300,42 @@ export default function SalesHistoryScreen() {
       {refundModalVisible && (
         <Modal visible transparent animationType="fade">
           <View style={styles.modalOverlay}>
-            <View style={[styles.modalCard, { maxHeight: 320 }]}>
-              <Text style={styles.modalTitle}>Confirm Return / Refund</Text>
+            <View style={styles.modalCard}>
+              <Text style={styles.modalTitle}>Return Items</Text>
               <Text style={{ color: Colors.textSecondary, marginVertical: Spacing.sm }}>
-                This will restock the {selectedSale?.items?.length || 0} items into inventory and mark this bill as refunded.
+                Choose how many of each item come back. They go back into stock.
               </Text>
+
+              <ScrollView style={{ maxHeight: 220 }}>
+                {(selectedSale?.items || []).map((l) => {
+                  const max = outstanding(selectedSale, l);
+                  const q = refundQty[l.id] || 0;
+                  return (
+                    <View key={l.id} style={styles.returnRow}>
+                      <Text style={[styles.itemName, { opacity: max > 0 ? 1 : 0.4 }]} numberOfLines={2}>{l.name}</Text>
+                      {max > 0 ? (
+                        <View style={styles.stepper}>
+                          <TouchableOpacity
+                            style={styles.stepBtn}
+                            onPress={() => setRefundQty((p) => ({ ...p, [l.id]: Math.max(0, q - 1) }))}
+                          >
+                            <Text style={styles.stepText}>−</Text>
+                          </TouchableOpacity>
+                          <Text style={styles.stepQty}>{q}/{max}</Text>
+                          <TouchableOpacity
+                            style={styles.stepBtn}
+                            onPress={() => setRefundQty((p) => ({ ...p, [l.id]: Math.min(max, q + 1) }))}
+                          >
+                            <Text style={styles.stepText}>+</Text>
+                          </TouchableOpacity>
+                        </View>
+                      ) : (
+                        <Text style={{ color: Colors.textDisabled, fontSize: FontSizes.xs }}>returned</Text>
+                      )}
+                    </View>
+                  );
+                })}
+              </ScrollView>
 
               <Text style={styles.inputLabel}>Return Reason</Text>
               <TextInput
@@ -313,7 +360,7 @@ export default function SalesHistoryScreen() {
                   {refunding ? (
                     <ActivityIndicator color="#fff" />
                   ) : (
-                    <Text style={{ fontWeight: '700', color: '#fff' }}>Confirm Refund</Text>
+                    <Text style={{ fontWeight: '700', color: '#fff' }}>Confirm Return</Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -321,7 +368,7 @@ export default function SalesHistoryScreen() {
           </View>
         </Modal>
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -435,6 +482,17 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md, padding: Spacing.md, fontSize: FontSizes.sm, color: Colors.textPrimary,
     marginTop: 4,
   },
+  returnRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: Colors.border, gap: Spacing.sm,
+  },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  stepBtn: {
+    width: 30, height: 30, borderRadius: 15, backgroundColor: Colors.secondary,
+    borderWidth: 1, borderColor: Colors.border, alignItems: 'center', justifyContent: 'center',
+  },
+  stepText: { fontSize: 16, fontWeight: '700', color: Colors.textPrimary },
+  stepQty: { minWidth: 44, textAlign: 'center', fontWeight: '700', color: Colors.textPrimary },
   confirmRow: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.lg },
   btn: { flex: 1, paddingVertical: 12, borderRadius: Radius.md, alignItems: 'center' },
   cancelBtn: { backgroundColor: Colors.secondary },

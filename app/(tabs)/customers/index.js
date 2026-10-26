@@ -1,13 +1,15 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
+import { useFocusEffect } from 'expo-router';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, SafeAreaView,
-  Modal, ScrollView, Platform,
+  StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform,
 } from 'react-native';
-import { customersApi } from '../../../src/services/api';
-import { printerService, buildReceipt } from '../../../src/services/printerService';
+import { customersApi, settingsApi } from '../../../src/services/api';
+import { printerService } from '../../../src/services/printerService';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
+import { money, getCurrency } from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
+import Screen from '../../../src/components/Screen';
 
 export default function CustomersScreen() {
   const [customers, setCustomers] = useState([]);
@@ -22,6 +24,9 @@ export default function CustomersScreen() {
     name: '', phone: '', address: '', credit_limit: '15000', notes: '',
   });
   const [savingCust, setSavingCust] = useState(false);
+  const [editingId, setEditingId] = useState(null); // null = adding a new customer
+
+  const EMPTY_CUSTOMER = { name: '', phone: '', address: '', credit_limit: '15000', notes: '' };
 
   // Repayment modal state
   const [payModalVisible, setPayModalVisible] = useState(false);
@@ -42,9 +47,47 @@ export default function CustomersScreen() {
     }
   }, [search]);
 
-  useEffect(() => {
-    fetchCustomers();
-  }, [fetchCustomers]);
+  useFocusEffect(
+    useCallback(() => {
+      fetchCustomers();
+    }, [fetchCustomers])
+  );
+
+  const openAdd = () => {
+    setEditingId(null);
+    setNewCust(EMPTY_CUSTOMER);
+    setAddModalVisible(true);
+  };
+
+  const openEdit = (c) => {
+    setEditingId(c.id);
+    setNewCust({
+      name: c.name || '',
+      phone: c.phone || '',
+      address: c.address || '',
+      credit_limit: String(c.credit_limit ?? ''),
+      notes: c.notes || '',
+    });
+    setAddModalVisible(true);
+  };
+
+  const handleDeleteCustomer = (c) => {
+    Alert.alert('Delete Customer', `Delete "${c.name}"? Their past sales stay in history.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete', style: 'destructive',
+        onPress: async () => {
+          try {
+            await customersApi.remove(c.id);
+            setSelectedCustomer(null);
+            fetchCustomers();
+          } catch (e) {
+            Alert.alert('Cannot Delete', e.message);
+          }
+        },
+      },
+    ]);
+  };
 
   // View Customer Profile & Credit Bills
   const handleSelectCustomer = async (cust) => {
@@ -65,10 +108,16 @@ export default function CustomersScreen() {
     }
     setSavingCust(true);
     try {
-      await customersApi.create(newCust);
-      Alert.alert('✅ Added', 'Customer saved successfully.');
+      if (editingId) {
+        const updated = await customersApi.update(editingId, newCust);
+        if (selectedCustomer?.id === editingId) setSelectedCustomer(updated);
+      } else {
+        await customersApi.create(newCust);
+      }
+      Alert.alert('✅ Saved', 'Customer saved successfully.');
       setAddModalVisible(false);
-      setNewCust({ name: '', phone: '', address: '', credit_limit: '15000', notes: '' });
+      setNewCust(EMPTY_CUSTOMER);
+      setEditingId(null);
       fetchCustomers();
     } catch (e) {
       Alert.alert('Error', e.message);
@@ -83,8 +132,9 @@ export default function CustomersScreen() {
       Alert.alert('Invalid Amount', 'Please enter a valid repayment amount.');
       return;
     }
-    if (parseFloat(payAmount) > selectedCustomer.credit_balance) {
-      Alert.alert('Notice', 'Payment amount exceeds total outstanding debt.');
+    if (parseFloat(payAmount) > selectedCustomer.credit_balance + 0.009) {
+      Alert.alert('Too Much', `The customer only owes ${money(selectedCustomer.credit_balance, 2)}.`);
+      return;
     }
 
     setProcessingPay(true);
@@ -96,26 +146,30 @@ export default function CustomersScreen() {
         notes: payNotes,
       });
 
-      // Print repayment receipt
+      // Print repayment receipt (a print problem must not hide that the payment was saved)
+      let printNote = '';
       try {
+        const store = await settingsApi.get();
         await printerService.print([
-          '================================',
-          '     MariaPOS CREDIT RECEIPT    ',
-          '================================',
+          store.store_name,
+          'CREDIT REPAYMENT RECEIPT',
+          '--------------------------------',
           `Customer : ${selectedCustomer.name}`,
-          `Phone    : ${selectedCustomer.phone || '—'}`,
+          `Phone    : ${selectedCustomer.phone || '-'}`,
           `Date     : ${new Date().toLocaleString()}`,
           '--------------------------------',
-          `Repaid   : Rs. ${parseFloat(payAmount).toFixed(2)}`,
+          `Repaid   : ${money(parseFloat(payAmount), 2)}`,
           `Method   : ${payMethod}`,
-          `Remaining: Rs. ${Math.max(0, selectedCustomer.credit_balance - parseFloat(payAmount)).toFixed(2)}`,
+          `Remaining: ${money(Math.max(0, selectedCustomer.credit_balance - parseFloat(payAmount)), 2)}`,
           '--------------------------------',
-          '       Thank You! MariaPOS      ',
+          store.footer,
           '', '', '',
         ]);
-      } catch (_) {}
+      } catch (printErr) {
+        printNote = `\n\nReceipt not printed: ${printErr.message}`;
+      }
 
-      Alert.alert('✅ Payment Recorded', `Rs. ${parseFloat(payAmount).toFixed(2)} credited to account.`);
+      Alert.alert('✅ Payment Recorded', `${money(parseFloat(payAmount), 2)} credited to account.${printNote}`);
       setPayModalVisible(false);
       setPayAmount('');
       setPayNotes('');
@@ -134,15 +188,15 @@ export default function CustomersScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar style="dark" />
+    <Screen>
+      <StatusBar style="light" />
 
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>👥 Customers & Credit (Khata)</Text>
         <TouchableOpacity
           style={styles.addBtn}
-          onPress={() => setAddModalVisible(true)}
+          onPress={openAdd}
           activeOpacity={0.8}
         >
           <Text style={styles.addBtnText}>+ Add</Text>
@@ -199,7 +253,7 @@ export default function CustomersScreen() {
                   <View style={{ alignItems: 'flex-end' }}>
                     <Text style={styles.balanceLabel}>Outstanding Debt</Text>
                     <Text style={[styles.balanceVal, hasDebt && { color: Colors.danger }]}>
-                      Rs. {parseFloat(item.credit_balance || 0).toFixed(2)}
+                      {money(parseFloat(item.credit_balance || 0), 2)}
                     </Text>
                   </View>
                 </View>
@@ -216,8 +270,8 @@ export default function CustomersScreen() {
                     />
                   </View>
                   <View style={styles.creditBarLabels}>
-                    <Text style={styles.limitText}>Limit: Rs. {parseFloat(item.credit_limit || 0).toFixed(0)}</Text>
-                    <Text style={styles.spentText}>Total Spent: Rs. {parseFloat(item.total_spent || 0).toFixed(0)}</Text>
+                    <Text style={styles.limitText}>Limit: {money(parseFloat(item.credit_limit || 0), 0)}</Text>
+                    <Text style={styles.spentText}>Total Spent: {money(parseFloat(item.total_spent || 0), 0)}</Text>
                   </View>
                 </View>
               </TouchableOpacity>
@@ -234,7 +288,7 @@ export default function CustomersScreen() {
               <View style={styles.modalHeader}>
                 <View>
                   <Text style={styles.modalTitle}>{selectedCustomer.name}</Text>
-                  <Text style={styles.modalSub}>{selectedCustomer.phone || 'No phone'} • {selectedCustomer.address || 'Colombo'}</Text>
+                  <Text style={styles.modalSub}>{selectedCustomer.phone || 'No phone'}{selectedCustomer.address ? ` • ${selectedCustomer.address}` : ''}</Text>
                 </View>
                 <TouchableOpacity onPress={() => setSelectedCustomer(null)}>
                   <Text style={{ fontSize: 20, color: Colors.textSecondary }}>✕</Text>
@@ -246,10 +300,10 @@ export default function CustomersScreen() {
                 <View style={styles.debtBanner}>
                   <Text style={styles.debtBannerLabel}>Outstanding Credit Balance</Text>
                   <Text style={styles.debtBannerVal}>
-                    Rs. {parseFloat(selectedCustomer.credit_balance || 0).toFixed(2)}
+                    {money(parseFloat(selectedCustomer.credit_balance || 0), 2)}
                   </Text>
                   <Text style={styles.debtBannerSub}>
-                    Max Credit Limit: Rs. {parseFloat(selectedCustomer.credit_limit || 0).toFixed(2)}
+                    Max Credit Limit: {money(parseFloat(selectedCustomer.credit_limit || 0), 2)}
                   </Text>
                 </View>
 
@@ -265,7 +319,7 @@ export default function CustomersScreen() {
                         <Text style={styles.billDate}>{new Date(b.date).toLocaleDateString()}</Text>
                       </View>
                       <View style={{ alignItems: 'flex-end' }}>
-                        <Text style={styles.billAmount}>Rs. {parseFloat(b.remaining_amount).toFixed(2)}</Text>
+                        <Text style={styles.billAmount}>{money(parseFloat(b.remaining_amount), 2)}</Text>
                         <View style={[styles.statusBadge, b.status === 'paid' ? styles.statusPaid : styles.statusPending]}>
                           <Text style={[styles.statusBadgeText, b.status === 'paid' ? { color: Colors.success } : { color: Colors.warning }]}>
                             {b.status.toUpperCase()}
@@ -289,6 +343,17 @@ export default function CustomersScreen() {
                 >
                   <Text style={styles.payBtnText}>💵 Record Repayment</Text>
                 </TouchableOpacity>
+                <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm }}>
+                  <TouchableOpacity style={[styles.btn, styles.cancelBtn]} onPress={() => openEdit(selectedCustomer)}>
+                    <Text style={{ fontWeight: '700', color: Colors.textPrimary }}>✏️ Edit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.btn, { backgroundColor: Colors.danger + '15', borderWidth: 1, borderColor: Colors.danger }]}
+                    onPress={() => handleDeleteCustomer(selectedCustomer)}
+                  >
+                    <Text style={{ fontWeight: '700', color: Colors.danger }}>🗑️ Delete</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             </View>
           </View>
@@ -305,7 +370,7 @@ export default function CustomersScreen() {
                 Customer: <Text style={{ fontWeight: '700', color: Colors.textPrimary }}>{selectedCustomer?.name}</Text>
               </Text>
 
-              <Text style={styles.inputLabel}>Payment Amount (Rs.) *</Text>
+              <Text style={styles.inputLabel}>Payment Amount ({getCurrency()}) *</Text>
               <TextInput
                 style={styles.modalInput}
                 keyboardType="numeric"
@@ -365,7 +430,7 @@ export default function CustomersScreen() {
           <View style={styles.modalOverlay}>
             <View style={styles.modalCard}>
               <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Add New Customer</Text>
+                <Text style={styles.modalTitle}>{editingId ? 'Edit Customer' : 'Add New Customer'}</Text>
                 <TouchableOpacity onPress={() => setAddModalVisible(false)}>
                   <Text style={{ fontSize: 20, color: Colors.textSecondary }}>✕</Text>
                 </TouchableOpacity>
@@ -397,7 +462,7 @@ export default function CustomersScreen() {
                   placeholder="e.g. Colombo 03"
                 />
 
-                <Text style={styles.inputLabel}>Credit Limit (Rs.)</Text>
+                <Text style={styles.inputLabel}>Credit Limit ({getCurrency()})</Text>
                 <TextInput
                   style={styles.modalInput}
                   keyboardType="numeric"
@@ -430,7 +495,7 @@ export default function CustomersScreen() {
                   {savingCust ? (
                     <ActivityIndicator color="#fff" />
                   ) : (
-                    <Text style={{ fontWeight: '700', color: '#fff' }}>Save Customer</Text>
+                    <Text style={{ fontWeight: '700', color: '#fff' }}>{editingId ? 'Save Changes' : 'Save Customer'}</Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -438,7 +503,7 @@ export default function CustomersScreen() {
           </View>
         </Modal>
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }
 

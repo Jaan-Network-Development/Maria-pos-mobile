@@ -1,5 +1,5 @@
 // src/services/dummyData.js
-// Preloaded dummy products and comprehensive reports for MariaPOS Mobile
+// Optional demo data (products, customers, sales) loaded from the first-run setup screen
 
 export const INITIAL_PRODUCTS = [
   {
@@ -135,87 +135,6 @@ export const INITIAL_PRODUCTS = [
     barcode: '4791001000128',
   },
 ];
-
-export const DUMMY_REPORTS = {
-  Today: {
-    total_revenue: 48250.00,
-    total_transactions: 34,
-    total_items: 86,
-    avg_bill: 1419.12,
-    weekly_sales: [38500, 42100, 31000, 46000, 48250, 54000, 49500],
-    payment_breakdown: {
-      Cash: 28100.00,
-      Card: 15650.00,
-      'Online / QR': 4500.00,
-    },
-    top_products: [
-      { id: 'prod-006', name: 'Chicken Kotthu Roti', qty_sold: 19, revenue: 18050.00 },
-      { id: 'prod-004', name: 'Iced Caramel Latte', qty_sold: 14, revenue: 11900.00 },
-      { id: 'prod-002', name: 'Fresh Milk 1L (Anchor)', qty_sold: 12, revenue: 6240.00 },
-      { id: 'prod-003', name: 'Coca-Cola 500ml Pet', qty_sold: 21, revenue: 4620.00 },
-      { id: 'prod-007', name: 'Cheese & Egg Toast Sandwich', qty_sold: 8, revenue: 3600.00 },
-      { id: 'prod-001', name: 'Ceylon Premium Black Tea', qty_sold: 6, revenue: 2700.00 },
-      { id: 'prod-012', name: 'USB-C Fast Charging Cable', qty_sold: 2, revenue: 1900.00 },
-    ],
-  },
-  'This Week': {
-    total_revenue: 323250.00,
-    total_transactions: 228,
-    total_items: 594,
-    avg_bill: 1417.76,
-    weekly_sales: [41200, 46500, 38900, 51300, 48250, 56800, 40300],
-    payment_breakdown: {
-      Cash: 198500.00,
-      Card: 98250.00,
-      'Online / QR': 26500.00,
-    },
-    top_products: [
-      { id: 'prod-006', name: 'Chicken Kotthu Roti', qty_sold: 112, revenue: 106400.00 },
-      { id: 'prod-004', name: 'Iced Caramel Latte', qty_sold: 84, revenue: 71400.00 },
-      { id: 'prod-010', name: 'Fortune Super Basmati Rice 5kg', qty_sold: 18, revenue: 47700.00 },
-      { id: 'prod-002', name: 'Fresh Milk 1L (Anchor)', qty_sold: 76, revenue: 39520.00 },
-      { id: 'prod-003', name: 'Coca-Cola 500ml Pet', qty_sold: 135, revenue: 29700.00 },
-      { id: 'prod-012', name: 'USB-C Fast Charging Cable', qty_sold: 14, revenue: 13300.00 },
-    ],
-  },
-  'This Month': {
-    total_revenue: 1284500.00,
-    total_transactions: 890,
-    total_items: 2420,
-    avg_bill: 1443.25,
-    weekly_sales: [175000, 189000, 194000, 215000, 182000, 168000, 161500],
-    payment_breakdown: {
-      Cash: 780000.00,
-      Card: 384500.00,
-      'Online / QR': 120000.00,
-    },
-    top_products: [
-      { id: 'prod-006', name: 'Chicken Kotthu Roti', qty_sold: 440, revenue: 418000.00 },
-      { id: 'prod-004', name: 'Iced Caramel Latte', qty_sold: 310, revenue: 263500.00 },
-      { id: 'prod-010', name: 'Fortune Super Basmati Rice 5kg', qty_sold: 78, revenue: 206700.00 },
-      { id: 'prod-002', name: 'Fresh Milk 1L (Anchor)', qty_sold: 295, revenue: 153400.00 },
-      { id: 'prod-003', name: 'Coca-Cola 500ml Pet', qty_sold: 520, revenue: 114400.00 },
-      { id: 'prod-012', name: 'USB-C Fast Charging Cable', qty_sold: 62, revenue: 58900.00 },
-    ],
-  },
-  Custom: {
-    total_revenue: 96400.00,
-    total_transactions: 68,
-    total_items: 172,
-    avg_bill: 1417.65,
-    weekly_sales: [12000, 15000, 14000, 18000, 16400, 11000, 10000],
-    payment_breakdown: {
-      Cash: 58400.00,
-      Card: 31000.00,
-      'Online / QR': 7000.00,
-    },
-    top_products: [
-      { id: 'prod-006', name: 'Chicken Kotthu Roti', qty_sold: 35, revenue: 33250.00 },
-      { id: 'prod-004', name: 'Iced Caramel Latte', qty_sold: 26, revenue: 22100.00 },
-      { id: 'prod-002', name: 'Fresh Milk 1L (Anchor)', qty_sold: 22, revenue: 11440.00 },
-    ],
-  },
-};
 
 export const INITIAL_CUSTOMERS = [
   {
@@ -416,80 +335,6 @@ export const INITIAL_CREDIT_BILLS = [
     paid_amount: 0.00,
     remaining_amount: 2150.00,
     status: 'pending',
-  },
-];
-
-export const INITIAL_SHIFT = {
-  id: 'shift-001',
-  status: 'open', // 'open' | 'closed'
-  opened_at: new Date(new Date().setHours(8, 30, 0, 0)).toISOString(),
-  closed_at: null,
-  cashier: 'Administrator',
-  opening_float: 5000.00,
-  cash_sales: 28100.00,
-  cash_in: 1500.00,
-  cash_out: 800.00,
-  cash_in_entries: [
-    {
-      id: 'cin-1',
-      amount: 1500.00,
-      reason: 'Morning coin & small notes float top-up',
-      timestamp: new Date(new Date().setHours(9, 15, 0, 0)).toISOString(),
-      cashier: 'Admin',
-    },
-  ],
-  cash_out_entries: [
-    {
-      id: 'cout-1',
-      amount: 800.00,
-      reason: 'Dairy fresh milk local delivery payment',
-      timestamp: new Date(new Date().setHours(11, 45, 0, 0)).toISOString(),
-      cashier: 'Admin',
-    },
-  ],
-  closed_summary: null,
-};
-
-export const INITIAL_EXPENSES = [
-  {
-    id: 'exp-001',
-    title: 'Monthly Electricity Bill (CEB)',
-    category: 'Utilities',
-    amount: 8500.00,
-    payment_method: 'Bank Transfer',
-    paid_from_till: false,
-    date: todayIso,
-    notes: 'Account #4582910, Paid via Online Banking',
-  },
-  {
-    id: 'exp-002',
-    title: 'Staff Afternoon Tea & Snacks',
-    category: 'Meals & Tea',
-    amount: 950.00,
-    payment_method: 'Cash',
-    paid_from_till: true,
-    date: todayIso,
-    notes: 'Bought from bakery next door',
-  },
-  {
-    id: 'exp-003',
-    title: 'Store Cleaning Detergent & Mop',
-    category: 'Maintenance',
-    amount: 1450.00,
-    payment_method: 'Cash',
-    paid_from_till: true,
-    date: yesterdayIso,
-    notes: 'Floor cleaner and garbage bags',
-  },
-  {
-    id: 'exp-004',
-    title: 'Thermal POS Receipt Rolls (10pk)',
-    category: 'Supplies',
-    amount: 2800.00,
-    payment_method: 'Card',
-    paid_from_till: false,
-    date: yesterdayIso,
-    notes: '58mm thermal rolls for mobile printer',
   },
 ];
 

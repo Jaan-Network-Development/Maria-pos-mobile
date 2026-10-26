@@ -59,13 +59,6 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="shift/index"
-        options={{
-          title: 'Shift & Exp',
-          tabBarIcon: ({ focused }) => <TabIcon emoji="💵" focused={focused} />,
-        }}
-      />
-      <Tabs.Screen
         name="inventory/index"
         options={{
           title: 'Inventory',

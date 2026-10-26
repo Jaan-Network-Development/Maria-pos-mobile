@@ -1,14 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, Alert, SafeAreaView, Platform, ActivityIndicator,
+  TextInput, Alert, Platform, ActivityIndicator, Switch,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../../../src/context/AuthContext';
-import { printerService, PrinterType } from '../../../src/services/printerService';
+import { authApi, dataApi, settingsApi } from '../../../src/services/api';
+import { printerService } from '../../../src/services/printerService';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
-import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import Screen from '../../../src/components/Screen';
+
+const CURRENCY_PRESETS = ['Rs.', 'LKR', '$', '€', '£', '₹'];
 
 function SettingSection({ title, children }) {
   return (
@@ -33,51 +36,122 @@ function SettingRow({ label, value, onPress, chevron = true }) {
 
 export default function SettingsScreen() {
   const { user, logout } = useAuth();
-  const router = useRouter();
+
+  // Store details
+  const [store, setStore] = useState({ store_name: '', address: '', phone: '', footer: '', auto_print: true, currency: 'Rs.' });
+  const [savingStore, setSavingStore] = useState(false);
+
+  // Printer
   const [printerConfig, setPrinterConfig] = useState(null);
-  const [showPrinterForm, setShowPrinterForm] = useState(false);
-  const [printerType, setPrinterType] = useState(PrinterType.BLUETOOTH);
-  const [printerIp, setPrinterIp] = useState('');
-  const [printerPort, setPrinterPort] = useState('9100');
-  const [paperSize, setPaperSize] = useState('58');
   const [testPrinting, setTestPrinting] = useState(false);
 
-  useEffect(() => {
-    printerService.getConfig().then(setPrinterConfig);
-  }, []);
+  // PIN change
+  const [pinOpen, setPinOpen] = useState(false);
+  const [oldPin, setOldPin] = useState('');
+  const [newPin, setNewPin] = useState('');
 
-  const savePrinter = async () => {
-    const config = {
-      type: printerType,
-      paperMm: parseInt(paperSize),
-      charsPerLine: parseInt(paperSize) >= 80 ? 48 : 32,
-      ...(printerType === PrinterType.WIFI ? { ip: printerIp.trim(), port: parseInt(printerPort) } : {}),
-    };
-    await printerService.saveConfig(config);
-    setPrinterConfig(config);
-    setShowPrinterForm(false);
-    Alert.alert('✅ Saved', 'Printer configuration saved.');
+  // Reset data
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetPin, setResetPin] = useState('');
+
+  useFocusEffect(
+    useCallback(() => {
+      settingsApi.get().then(setStore);
+      printerService.getConfig().then(setPrinterConfig);
+    }, [])
+  );
+
+  const paperMm = printerConfig?.paperMm || 58;
+
+  const saveStore = async () => {
+    if (!store.store_name.trim()) { Alert.alert('Store Name', 'Store name cannot be empty.'); return; }
+    setSavingStore(true);
+    try {
+      await settingsApi.save({
+        store_name: store.store_name.trim(),
+        address: store.address.trim(),
+        phone: store.phone.trim(),
+        footer: store.footer.trim(),
+        currency: store.currency.trim() || 'Rs.',
+      });
+      Alert.alert('✅ Saved', 'Store details saved. Open each tab to see the new currency.');
+    } catch (e) {
+      Alert.alert('Could Not Save', e.message);
+    } finally {
+      setSavingStore(false);
+    }
+  };
+
+  const toggleAutoPrint = async (value) => {
+    setStore((s) => ({ ...s, auto_print: value }));
+    try { await settingsApi.save({ auto_print: value }); } catch (e) { Alert.alert('Error', e.message); }
+  };
+
+  const setPaper = async (mm) => {
+    const next = { ...(printerConfig || {}), paperMm: mm };
+    await printerService.saveConfig(next);
+    setPrinterConfig(next);
+  };
+
+  const pickPrinter = async () => {
+    try {
+      setPrinterConfig(await printerService.selectPrinter());
+    } catch (e) {
+      if (!/cancel/i.test(e.message || '')) Alert.alert('Printer', e.message);
+    }
   };
 
   const testPrint = async () => {
     setTestPrinting(true);
     try {
-      await printerService.print([
-        '================================',
-        '       MariaPOS Test Print      ',
-        '================================',
-        'Printer connection is working!  ',
+      const sent = await printerService.print([
+        store.store_name || 'MariaPOS',
+        'Test print',
         '--------------------------------',
-        '',
-        '',
-        '',
+        `Paper width: ${paperMm}mm`,
+        'If you can read this, printing works.',
+        '', '', '',
       ]);
-      Alert.alert('✅ Test Print', 'Test page sent to printer.');
+      if (sent) Alert.alert('✅ Test Print', 'Test page sent to the printer.');
     } catch (e) {
       Alert.alert('Print Failed', e.message);
     } finally {
       setTestPrinting(false);
     }
+  };
+
+  const changePin = async () => {
+    try {
+      await authApi.changePin(oldPin, newPin);
+      setPinOpen(false); setOldPin(''); setNewPin('');
+      Alert.alert('✅ PIN Changed', 'Use your new PIN next time you sign in.');
+    } catch (e) {
+      Alert.alert('Could Not Change PIN', e.message);
+    }
+  };
+
+  const resetData = () => {
+    Alert.alert(
+      'Erase all data?',
+      'This permanently deletes every product, customer, sale and credit record on this device. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Erase Everything', style: 'destructive',
+          onPress: async () => {
+            if (!(await authApi.verifyPin(resetPin))) { Alert.alert('Incorrect PIN', 'Data was not erased.'); return; }
+            try {
+              await dataApi.clearAll();
+              await dataApi.startEmpty();
+              setResetOpen(false); setResetPin('');
+              Alert.alert('Done', 'All business data has been erased.');
+            } catch (e) {
+              Alert.alert('Reset Failed', e.message);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleLogout = () => {
@@ -87,21 +161,41 @@ export default function SettingsScreen() {
     ]);
   };
 
-  const printerTypeLabel = {
-    [PrinterType.BLUETOOTH]: '🔵 Bluetooth',
-    [PrinterType.WIFI]: '📶 WiFi / LAN',
-    [PrinterType.USB]: '🔌 USB',
-  };
+  const field = (label, key, props = {}) => (
+    <>
+      <Text style={styles.formLabel}>{label}</Text>
+      <TextInput
+        style={styles.formInput}
+        value={store[key]}
+        onChangeText={(v) => setStore((s) => ({ ...s, [key]: v }))}
+        placeholderTextColor={Colors.textDisabled}
+        {...props}
+      />
+    </>
+  );
+
+  const pinField = (value, setValue, placeholder) => (
+    <TextInput
+      style={styles.formInput}
+      value={value}
+      onChangeText={(v) => setValue(v.replace(/\D/g, ''))}
+      placeholder={placeholder}
+      placeholderTextColor={Colors.textDisabled}
+      secureTextEntry
+      keyboardType="number-pad"
+      maxLength={6}
+    />
+  );
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar style="dark" />
+    <Screen>
+      <StatusBar style="light" />
 
       <View style={styles.header}>
         <Text style={styles.headerTitle}>⚙️ Settings</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
 
         {/* User Info */}
         <View style={styles.userCard}>
@@ -112,91 +206,117 @@ export default function SettingsScreen() {
           </View>
           <View>
             <Text style={styles.userName}>{user?.full_name || user?.username}</Text>
-            <Text style={styles.userRole}>{(user?.role || 'cashier').toUpperCase()}</Text>
+            <Text style={styles.userRole}>{(user?.role || 'owner').toUpperCase()}</Text>
           </View>
         </View>
 
-        {/* Printer */}
-        <SettingSection title="🖨️ Printer">
-          {printerConfig ? (
-            <View style={styles.printerStatus}>
-              <Text style={styles.printerStatusText}>
-                {printerTypeLabel[printerConfig.type] || printerConfig.type}
-                {printerConfig.ip ? `  •  ${printerConfig.ip}:${printerConfig.port}` : ''}
-                {'  •  ' + printerConfig.paperMm + 'mm'}
-              </Text>
+        {/* Store details */}
+        <SettingSection title="🏪 Store Details & Currency">
+          <View style={styles.printerForm}>
+            {field('Store Name', 'store_name', { placeholder: 'e.g. Maria Super' })}
+            {field('Address', 'address', { placeholder: 'Optional' })}
+            {field('Phone', 'phone', { placeholder: 'Optional', keyboardType: 'phone-pad' })}
+            {field('Receipt Footer', 'footer', { placeholder: 'Thank you!' })}
+            <Text style={styles.formLabel}>Currency</Text>
+            <View style={styles.typeRow}>
+              {CURRENCY_PRESETS.map((c) => (
+                <TouchableOpacity
+                  key={c}
+                  style={[styles.typeChip, store.currency === c && styles.typeChipActive]}
+                  onPress={() => setStore((st) => ({ ...st, currency: c }))}
+                >
+                  <Text style={[styles.typeChipText, store.currency === c && styles.typeChipTextActive]}>{c}</Text>
+                </TouchableOpacity>
+              ))}
             </View>
-          ) : (
-            <Text style={styles.noPrinter}>No printer configured</Text>
-          )}
-          <SettingRow label="Configure Printer" onPress={() => setShowPrinterForm(!showPrinterForm)} />
-          {printerConfig && (
+            <TextInput
+              style={styles.formInput}
+              value={store.currency}
+              onChangeText={(v) => setStore((st) => ({ ...st, currency: v }))}
+              placeholder="Or type your own, e.g. LKR"
+              placeholderTextColor={Colors.textDisabled}
+              maxLength={6}
+              autoCapitalize="none"
+            />
+            <Text style={styles.hint}>Preview: {(store.currency.trim() || 'Rs.') + ' 1234.50'}</Text>
+
+            <TouchableOpacity style={[styles.saveBtn, savingStore && { opacity: 0.6 }]} onPress={saveStore} disabled={savingStore}>
+              <Text style={styles.saveBtnText}>Save Store Details</Text>
+            </TouchableOpacity>
+          </View>
+        </SettingSection>
+
+        {/* Printer */}
+        <SettingSection title="🖨️ Receipt Printing">
+          <View style={styles.settingRow}>
+            <View style={{ flex: 1, paddingRight: Spacing.md }}>
+              <Text style={styles.settingLabel}>Print after every sale</Text>
+              <Text style={styles.hint}>Off = ask each time</Text>
+            </View>
+            <Switch value={!!store.auto_print} onValueChange={toggleAutoPrint} trackColor={{ true: Colors.accent }} />
+          </View>
+
+          <View style={styles.printerForm}>
+            <Text style={styles.formLabel}>Paper Size</Text>
+            <View style={styles.typeRow}>
+              {[58, 80].map((mm) => (
+                <TouchableOpacity
+                  key={mm}
+                  style={[styles.typeChip, paperMm === mm && styles.typeChipActive]}
+                  onPress={() => setPaper(mm)}
+                >
+                  <Text style={[styles.typeChipText, paperMm === mm && styles.typeChipTextActive]}>{mm}mm</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {Platform.OS === 'ios' ? (
+              <SettingRow
+                label="AirPrint printer"
+                value={printerConfig?.printerName || 'Ask every time'}
+                onPress={pickPrinter}
+              />
+            ) : (
+              <Text style={styles.hint}>
+                On Android, pick your printer in the print dialog (Bluetooth/Wi-Fi printers need their print-service app installed).
+              </Text>
+            )}
+
             <TouchableOpacity
-              style={[styles.testBtn, testPrinting && { opacity: 0.6 }]}
+              style={[styles.testBtn, { marginHorizontal: 0 }, testPrinting && { opacity: 0.6 }]}
               onPress={testPrint}
               disabled={testPrinting}
             >
-              {testPrinting ? (
-                <ActivityIndicator color={Colors.accent} />
-              ) : (
-                <Text style={styles.testBtnText}>🖨️ Send Test Print</Text>
-              )}
+              {testPrinting ? <ActivityIndicator color={Colors.accent} /> : <Text style={styles.testBtnText}>🖨️ Send Test Print</Text>}
             </TouchableOpacity>
-          )}
+          </View>
+        </SettingSection>
 
-          {showPrinterForm && (
+        {/* Security */}
+        <SettingSection title="🔒 Security">
+          <SettingRow label="Change PIN" onPress={() => setPinOpen(!pinOpen)} />
+          {pinOpen && (
             <View style={styles.printerForm}>
-              <Text style={styles.formLabel}>Connection Type</Text>
-              <View style={styles.typeRow}>
-                {Object.entries(printerTypeLabel).map(([type, label]) => (
-                  <TouchableOpacity
-                    key={type}
-                    style={[styles.typeChip, printerType === type && styles.typeChipActive]}
-                    onPress={() => setPrinterType(type)}
-                  >
-                    <Text style={[styles.typeChipText, printerType === type && styles.typeChipTextActive]}>{label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              {pinField(oldPin, setOldPin, 'Current PIN')}
+              {pinField(newPin, setNewPin, 'New PIN (4-6 digits)')}
+              <TouchableOpacity style={styles.saveBtn} onPress={changePin}>
+                <Text style={styles.saveBtnText}>Update PIN</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </SettingSection>
 
-              {printerType === PrinterType.WIFI && (
-                <View>
-                  <Text style={styles.formLabel}>Printer IP Address</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="192.168.1.100"
-                    value={printerIp}
-                    onChangeText={setPrinterIp}
-                    keyboardType="numeric"
-                    placeholderTextColor={Colors.textDisabled}
-                  />
-                  <Text style={styles.formLabel}>Port</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="9100"
-                    value={printerPort}
-                    onChangeText={setPrinterPort}
-                    keyboardType="numeric"
-                    placeholderTextColor={Colors.textDisabled}
-                  />
-                </View>
-              )}
-
-              <Text style={styles.formLabel}>Paper Size</Text>
-              <View style={styles.typeRow}>
-                {['58', '80'].map((s) => (
-                  <TouchableOpacity
-                    key={s}
-                    style={[styles.typeChip, paperSize === s && styles.typeChipActive]}
-                    onPress={() => setPaperSize(s)}
-                  >
-                    <Text style={[styles.typeChipText, paperSize === s && styles.typeChipTextActive]}>{s}mm</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <TouchableOpacity style={styles.saveBtn} onPress={savePrinter}>
-                <Text style={styles.saveBtnText}>Save Printer</Text>
+        {/* Data */}
+        <SettingSection title="🗄️ Data">
+          <Text style={[styles.hint, { margin: Spacing.md }]}>
+            All data lives only on this device. Erasing it cannot be undone.
+          </Text>
+          <SettingRow label="Erase all data" onPress={() => setResetOpen(!resetOpen)} />
+          {resetOpen && (
+            <View style={styles.printerForm}>
+              {pinField(resetPin, setResetPin, 'Enter your PIN to confirm')}
+              <TouchableOpacity style={[styles.saveBtn, { backgroundColor: Colors.danger }]} onPress={resetData}>
+                <Text style={styles.saveBtnText}>Erase Everything</Text>
               </TouchableOpacity>
             </View>
           )}
@@ -212,13 +332,9 @@ export default function SettingsScreen() {
             <Text style={styles.aboutLabel}>Version</Text>
             <Text style={styles.aboutValue}>1.0.0</Text>
           </View>
-          <View style={styles.aboutRow}>
+          <View style={[styles.aboutRow, { borderBottomWidth: 0 }]}>
             <Text style={styles.aboutLabel}>Company</Text>
             <Text style={styles.aboutValue}>JAAN Network (PVT) Ltd.</Text>
-          </View>
-          <View style={[styles.aboutRow, { borderBottomWidth: 0 }]}>
-            <Text style={styles.aboutLabel}>Tagline</Text>
-            <Text style={styles.aboutValue}>Made to Bill</Text>
           </View>
         </SettingSection>
 
@@ -228,7 +344,7 @@ export default function SettingsScreen() {
         </TouchableOpacity>
 
       </ScrollView>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -309,6 +425,7 @@ const styles = StyleSheet.create({
   },
   saveBtnText: { color: Colors.textOnAccent, fontWeight: '700', fontSize: FontSizes.md },
 
+  hint: { fontSize: FontSizes.xs, color: Colors.textDisabled, marginTop: 2, marginBottom: Spacing.sm },
   aboutRow: {
     flexDirection: 'row', justifyContent: 'space-between',
     paddingHorizontal: Spacing.lg, paddingVertical: 13,

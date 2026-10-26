@@ -1,16 +1,20 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useFocusEffect } from 'expo-router';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, SafeAreaView,
-  Modal, ScrollView, Platform, useWindowDimensions,
+  StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform, useWindowDimensions,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCart } from '../../../src/context/CartContext';
 import { useAuth } from '../../../src/context/AuthContext';
-import { productsApi, salesApi, customersApi } from '../../../src/services/api';
-import { printerService, buildReceipt } from '../../../src/services/printerService';
+import { productsApi, salesApi, customersApi, settingsApi, STORAGE_PARKED_CARTS } from '../../../src/services/api';
+import { printerService } from '../../../src/services/printerService';
+import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
+import { lineNet, money, getCurrency } from '../../../src/utils/format';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import Screen from '../../../src/components/Screen';
 
 // ─── Product Card ────────────────────────────────────────────
 function ProductCard({ item, onPress }) {
@@ -25,7 +29,7 @@ function ProductCard({ item, onPress }) {
       disabled={isOut}
     >
       <Text style={styles.productName} numberOfLines={2}>{item.name}</Text>
-      <Text style={styles.productPrice}>Rs. {parseFloat(item.price).toFixed(2)}</Text>
+      <Text style={styles.productPrice}>{money(parseFloat(item.price), 2)}</Text>
       <View style={[styles.stockBadge, isOut ? styles.stockOut : isLow ? styles.stockLow : styles.stockOk]}>
         <Text style={styles.stockBadgeText}>
           {isOut ? 'Out' : isLow ? `Low: ${item.stock}` : `${item.stock}`}
@@ -37,12 +41,12 @@ function ProductCard({ item, onPress }) {
 
 // ─── Cart Item Row ────────────────────────────────────────────
 function CartItemRow({ item, onQtyChange, onRemove }) {
-  const net = (item.price * item.qty * (1 - (item.itemDiscount || 0) / 100));
+  const net = lineNet(item);
   return (
     <View style={styles.cartRow}>
       <View style={{ flex: 1 }}>
         <Text style={styles.cartItemName} numberOfLines={1}>{item.name}</Text>
-        <Text style={styles.cartItemPrice}>Rs. {parseFloat(item.price).toFixed(2)} each</Text>
+        <Text style={styles.cartItemPrice}>{money(parseFloat(item.price), 2)} each</Text>
       </View>
       <View style={styles.qtyControls}>
         <TouchableOpacity style={styles.qtyBtn} onPress={() => onQtyChange(item.id, item.qty - 1)}>
@@ -53,7 +57,7 @@ function CartItemRow({ item, onQtyChange, onRemove }) {
           <Text style={styles.qtyBtnText}>+</Text>
         </TouchableOpacity>
       </View>
-      <Text style={styles.cartLineTotal}>Rs. {net.toFixed(2)}</Text>
+      <Text style={styles.cartLineTotal}>{money(net, 2)}</Text>
       <TouchableOpacity onPress={() => onRemove(item.id)} style={styles.removeBtn}>
         <Text style={{ color: Colors.danger, fontSize: 16 }}>✕</Text>
       </TouchableOpacity>
@@ -62,7 +66,6 @@ function CartItemRow({ item, onQtyChange, onRemove }) {
 }
 
 const DEFAULT_CUSTOMER = { id: null, name: 'Walk-in Customer' };
-const STORAGE_PARKED_CARTS = '@mariapos_parked_carts_v1';
 
 // ─── Main Billing Screen ─────────────────────────────────────
 export default function BillingScreen() {
@@ -71,10 +74,11 @@ export default function BillingScreen() {
 
   const { user } = useAuth();
   const { items, addItem, removeItem, updateQty, clearCart,
-    subtotal, discountAmount, total, itemCount, discount, setDiscount, restoreCart } = useCart();
+    subtotal, discountAmount, total, itemCount, discount, setDiscount, loadItems } = useCart();
 
   const [products, setProducts] = useState([]);
   const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [paymentModal, setPaymentModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('Cash');
@@ -91,6 +95,10 @@ export default function BillingScreen() {
   // Parked bills
   const [parkedCarts, setParkedCarts] = useState([]);
   const [parkedModal, setParkedModal] = useState(false);
+
+  // Barcode scanner
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanHint, setScanHint] = useState('');
 
   const fetchProducts = useCallback(async (q = '') => {
     setLoading(true);
@@ -111,15 +119,36 @@ export default function BillingScreen() {
     } catch (_) {}
   };
 
+  // Debounce typing, and reload whenever this tab regains focus (stock/products may have changed)
   useEffect(() => {
-    fetchProducts();
-    loadParkedCarts();
-  }, []);
-
-  useEffect(() => {
-    const t = setTimeout(() => fetchProducts(search), 350);
+    const t = setTimeout(() => setQuery(search), 350);
     return () => clearTimeout(t);
   }, [search]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchProducts(query);
+      loadParkedCarts();
+    }, [query, fetchProducts])
+  );
+
+  const handleAddProduct = (product) => {
+    if (!addItem(product)) {
+      Alert.alert('Stock Limit', `Only ${product.stock} of "${product.name}" in stock.`);
+    }
+  };
+
+  const handleQtyChange = (id, qty) => {
+    if (!updateQty(id, qty)) Alert.alert('Stock Limit', 'Quantity reduced to the available stock.');
+  };
+
+  const handleScanned = async (code) => {
+    const product = await productsApi.findByBarcode(code);
+    if (!product) { setScanHint(`No product with barcode ${code}`); return; }
+    if (product.stock <= 0) { setScanHint(`${product.name} is out of stock`); return; }
+    if (addItem(product)) setScanHint(`Added: ${product.name}`);
+    else setScanHint(`Stock limit reached for ${product.name}`);
+  };
 
   // Load Customers for Picker
   const openCustomerPicker = async () => {
@@ -157,23 +186,31 @@ export default function BillingScreen() {
     Alert.alert('⏸️ Cart Parked', 'You can resume this bill from the top "Parked" button.');
   };
 
-  // Resume parked cart
+  // Resume parked cart (re-checked against current stock and prices)
   const handleResumeParked = async (parked) => {
     if (items.length > 0) {
       Alert.alert('Active Cart', 'Please complete or clear your current cart before resuming.');
       return;
     }
-    clearCart();
+    const current = await productsApi.list('');
+    const restored = [];
+    const notes = [];
     (parked.items || []).forEach((i) => {
-      for (let n = 0; n < i.qty; n++) addItem(i);
+      const prod = current.find((p) => p.id === i.id);
+      if (!prod) { notes.push(`${i.name}: no longer exists`); return; }
+      const qty = Math.min(i.qty, prod.stock);
+      if (qty <= 0) { notes.push(`${i.name}: out of stock`); return; }
+      if (qty < i.qty) notes.push(`${i.name}: reduced to ${qty} (stock)`);
+      restored.push({ ...prod, qty, itemDiscount: i.itemDiscount || 0 });
     });
-    setDiscount(parked.discount || 0);
+    loadItems(restored, parked.discount || 0);
     setSelectedCustomer(parked.customer || DEFAULT_CUSTOMER);
 
     const remaining = parkedCarts.filter((p) => p.id !== parked.id);
     await AsyncStorage.setItem(STORAGE_PARKED_CARTS, JSON.stringify(remaining));
     setParkedCarts(remaining);
     setParkedModal(false);
+    if (notes.length) Alert.alert('Bill Adjusted', notes.join('\n'));
   };
 
   const handleCheckout = async () => {
@@ -202,17 +239,16 @@ export default function BillingScreen() {
       if (total > availableCredit) {
         Alert.alert(
           'Credit Limit Exceeded',
-          `Sale total (Rs. ${total.toFixed(2)}) exceeds available credit limit (Rs. ${availableCredit.toFixed(2)}).\nMax Limit: Rs. ${selectedCustomer.credit_limit}.`
+          `Sale total (${money(total, 2)}) exceeds available credit limit (${money(availableCredit, 2)}).\nMax Limit: ${money(selectedCustomer.credit_limit, 0)}.`
         );
         return;
       }
     }
 
-    const change = paymentMethod === 'Cash'
-      ? parseFloat(cashTendered || 0) - total
-      : 0;
+    const tendered = parseFloat(cashTendered);
+    const change = paymentMethod === 'Cash' ? tendered - total : 0;
 
-    if (paymentMethod === 'Cash' && parseFloat(cashTendered || 0) < total) {
+    if (paymentMethod === 'Cash' && (isNaN(tendered) || tendered < total - 0.005)) {
       Alert.alert('Insufficient Cash', 'Cash tendered is less than total.');
       return;
     }
@@ -229,49 +265,54 @@ export default function BillingScreen() {
           item_discount: i.itemDiscount || 0,
         })),
         discount_pct: discount,
+        discount: discountAmount,
         subtotal,
         total,
+        cashier: user?.full_name || user?.username || 'Admin',
         payment_method: paymentMethod,
         customer_id: selectedCustomer.id,
         customer_name: selectedCustomer.name,
-        cash_tendered: paymentMethod === 'Cash' ? parseFloat(cashTendered) : null,
+        cash_tendered: paymentMethod === 'Cash' ? tendered : null,
         change_given: paymentMethod === 'Cash' ? change : null,
         receipt_no: receiptNo,
       };
 
-      await salesApi.create(salePayload);
+      const { sale } = await salesApi.create(salePayload);
 
-      // Print receipt
-      try {
-        const receiptLines = buildReceipt({
-          storeName: 'MariaPOS',
-          items,
-          subtotal,
-          discountAmount,
-          total,
-          paymentMethod,
-          change,
-          cashier: user?.full_name || user?.username || 'Admin',
-          customerName: selectedCustomer.name,
-          receiptNo,
-        });
-        await printerService.print(receiptLines);
-      } catch (printErr) {
-        Alert.alert('Print Notice', `Sale saved. Print alert: ${printErr.message}`);
-      }
+      const finish = () => {
+        clearCart();
+        setSelectedCustomer(DEFAULT_CUSTOMER);
+        setPaymentModal(false);
+        setCashTendered('');
+        setPaymentMethod('Cash');
+        fetchProducts(query);
+      };
 
-      Alert.alert('✅ Sale Complete', `Receipt: ${receiptNo}\nCustomer: ${selectedCustomer.name}\nPayment: ${paymentMethod}`, [
-        {
-          text: 'OK',
-          onPress: () => {
-            clearCart();
-            setSelectedCustomer(DEFAULT_CUSTOMER);
-            setPaymentModal(false);
-            setCashTendered('');
-            fetchProducts();
-          },
-        },
-      ]);
+      const tryPrint = async () => {
+        try {
+          await printerService.printSale(sale);
+        } catch (printErr) {
+          Alert.alert('Print Failed', `The sale is saved. ${printErr.message}`);
+        }
+      };
+
+      const { auto_print } = await settingsApi.get();
+      if (auto_print) await tryPrint();
+
+      Alert.alert(
+        '✅ Sale Complete',
+        `Receipt: ${receiptNo}
+Customer: ${selectedCustomer.name}
+Payment: ${paymentMethod}` +
+          (paymentMethod === 'Cash' ? `
+Change: ${money(change, 2)}` : ''),
+        auto_print
+          ? [{ text: 'OK', onPress: finish }]
+          : [
+              { text: 'Print Receipt', onPress: async () => { await tryPrint(); finish(); } },
+              { text: 'Done', onPress: finish },
+            ]
+      );
     } catch (e) {
       Alert.alert('Sale Error', e.message);
     } finally {
@@ -280,7 +321,7 @@ export default function BillingScreen() {
   };
 
   // Cart Panel
-  const CartPanel = () => (
+  const renderCartPanel = () => (
     <View style={[styles.cartPanel, isTablet && styles.cartPanelTablet]}>
       {/* Customer Selector Chip */}
       <View style={styles.customerSelectorBar}>
@@ -291,7 +332,7 @@ export default function BillingScreen() {
           </Text>
           {selectedCustomer.id && (
             <Text style={styles.customerSelectDebt}>
-              Debt: Rs. {parseFloat(selectedCustomer.credit_balance || 0).toFixed(2)} / Max: Rs. {parseFloat(selectedCustomer.credit_limit || 0).toFixed(0)}
+              Debt: {money(parseFloat(selectedCustomer.credit_balance || 0), 2)} / Max: {money(parseFloat(selectedCustomer.credit_limit || 0), 0)}
             </Text>
           )}
         </View>
@@ -323,7 +364,7 @@ export default function BillingScreen() {
             <CartItemRow
               key={item.id}
               item={item}
-              onQtyChange={updateQty}
+              onQtyChange={handleQtyChange}
               onRemove={removeItem}
             />
           ))}
@@ -346,17 +387,17 @@ export default function BillingScreen() {
       <View style={styles.totalsBox}>
         <View style={styles.totalRow}>
           <Text style={styles.totalLabel}>Subtotal</Text>
-          <Text style={styles.totalValue}>Rs. {subtotal.toFixed(2)}</Text>
+          <Text style={styles.totalValue}>{money(subtotal, 2)}</Text>
         </View>
         {discountAmount > 0 && (
           <View style={styles.totalRow}>
             <Text style={[styles.totalLabel, { color: Colors.success }]}>Discount</Text>
-            <Text style={[styles.totalValue, { color: Colors.success }]}>- Rs. {discountAmount.toFixed(2)}</Text>
+            <Text style={[styles.totalValue, { color: Colors.success }]}>- {money(discountAmount, 2)}</Text>
           </View>
         )}
         <View style={[styles.totalRow, styles.totalFinal]}>
           <Text style={styles.totalFinalLabel}>TOTAL</Text>
-          <Text style={styles.totalFinalValue}>Rs. {total.toFixed(2)}</Text>
+          <Text style={styles.totalFinalValue}>{money(total, 2)}</Text>
         </View>
       </View>
 
@@ -372,8 +413,8 @@ export default function BillingScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar style="dark" />
+    <Screen>
+      <StatusBar style="light" />
 
       {/* Header */}
       <View style={styles.header}>
@@ -384,6 +425,12 @@ export default function BillingScreen() {
               <Text style={styles.parkedBadgeText}>📂 Parked ({parkedCarts.length})</Text>
             </TouchableOpacity>
           )}
+          <TouchableOpacity
+            style={styles.parkedBadge}
+            onPress={() => { setScanHint(''); setScannerOpen(true); }}
+          >
+            <Text style={styles.parkedBadgeText}>▦ Scan</Text>
+          </TouchableOpacity>
           {!isTablet && (
             <TouchableOpacity
               style={styles.cartBadge}
@@ -416,7 +463,7 @@ export default function BillingScreen() {
               numColumns={isTablet ? 4 : 2}
               key={isTablet ? 'tablet' : 'phone'}
               renderItem={({ item }) => (
-                <ProductCard item={item} onPress={addItem} />
+                <ProductCard item={item} onPress={handleAddProduct} />
               )}
               contentContainerStyle={styles.productGrid}
               showsVerticalScrollIndicator={false}
@@ -428,8 +475,15 @@ export default function BillingScreen() {
         </View>
 
         {/* Tablet: side cart */}
-        {isTablet && <CartPanel />}
+        {isTablet && renderCartPanel()}
       </View>
+
+      <BarcodeScannerModal
+        visible={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onScanned={handleScanned}
+        hint={scanHint || 'Point the camera at a product barcode. Scan as many as you like.'}
+      />
 
       {/* Phone: cart modal */}
       {!isTablet && (
@@ -446,7 +500,7 @@ export default function BillingScreen() {
             >
               <Text style={{ fontSize: 16, color: Colors.accent, fontWeight: '700' }}>← Back to Products</Text>
             </TouchableOpacity>
-            <CartPanel />
+            {renderCartPanel()}
           </SafeAreaView>
         </Modal>
       )}
@@ -460,7 +514,7 @@ export default function BillingScreen() {
       >
         <SafeAreaView style={styles.payModal}>
           <Text style={styles.payTitle}>💳 Payment</Text>
-          <Text style={styles.payTotal}>Rs. {total.toFixed(2)}</Text>
+          <Text style={styles.payTotal}>{money(total, 2)}</Text>
 
           {/* Customer Indicator */}
           <View style={styles.payCustBox}>
@@ -469,7 +523,7 @@ export default function BillingScreen() {
             </Text>
             {selectedCustomer.id && (
               <Text style={styles.payCustLimit}>
-                Available Credit: Rs. {((selectedCustomer.credit_limit || 0) - (selectedCustomer.credit_balance || 0)).toFixed(2)}
+                Available Credit: {money(((selectedCustomer.credit_limit || 0) - (selectedCustomer.credit_balance || 0)), 2)}
               </Text>
             )}
           </View>
@@ -496,7 +550,7 @@ export default function BillingScreen() {
 
           {paymentMethod === 'Cash' && (
             <View style={{ marginTop: Spacing.md }}>
-              <Text style={styles.payLabel}>Cash Tendered (Rs.)</Text>
+              <Text style={styles.payLabel}>Cash Tendered ({getCurrency()})</Text>
               <TextInput
                 style={styles.payInput}
                 keyboardType="numeric"
@@ -507,7 +561,7 @@ export default function BillingScreen() {
               />
               {parseFloat(cashTendered || 0) >= total && (
                 <Text style={styles.changeText}>
-                  Change: Rs. {(parseFloat(cashTendered) - total).toFixed(2)}
+                  Change: {money((parseFloat(cashTendered) - total), 2)}
                 </Text>
               )}
             </View>
@@ -517,7 +571,7 @@ export default function BillingScreen() {
             <View style={styles.creditAlertBox}>
               <Text style={styles.creditAlertTitle}>📋 Credit ("Pay Later") Sale</Text>
               <Text style={styles.creditAlertBody}>
-                The amount of Rs. {total.toFixed(2)} will be added to {selectedCustomer.name}'s credit balance.
+                The amount of {money(total, 2)} will be added to {selectedCustomer.name}'s credit balance.
               </Text>
               {!selectedCustomer.id && (
                 <TouchableOpacity style={styles.selectCustPromptBtn} onPress={() => { setPaymentModal(false); openCustomerPicker(); }}>
@@ -600,8 +654,8 @@ export default function BillingScreen() {
                   <Text style={styles.pickerCustPhone}>📞 {item.phone || 'No phone'}</Text>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={styles.pickerCustDebt}>Debt: Rs. {parseFloat(item.credit_balance || 0).toFixed(0)}</Text>
-                  <Text style={styles.pickerCustLimit}>Limit: Rs. {parseFloat(item.credit_limit || 0).toFixed(0)}</Text>
+                  <Text style={styles.pickerCustDebt}>Debt: {money(parseFloat(item.credit_balance || 0), 0)}</Text>
+                  <Text style={styles.pickerCustLimit}>Limit: {money(parseFloat(item.credit_limit || 0), 0)}</Text>
                 </View>
               </TouchableOpacity>
             )}
@@ -627,7 +681,7 @@ export default function BillingScreen() {
                     <Text style={styles.parkedCust}>{p.customer?.name || 'Walk-in'}</Text>
                     <Text style={styles.parkedSub}>{p.items?.length || 0} items • {p.date}</Text>
                   </View>
-                  <Text style={styles.parkedTotal}>Rs. {p.total?.toFixed(2)}</Text>
+                  <Text style={styles.parkedTotal}>{money(p.total)}</Text>
                   <TouchableOpacity style={styles.resumeBtn} onPress={() => handleResumeParked(p)}>
                     <Text style={styles.resumeBtnText}>Resume</Text>
                   </TouchableOpacity>
@@ -637,7 +691,7 @@ export default function BillingScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </Screen>
   );
 }
 

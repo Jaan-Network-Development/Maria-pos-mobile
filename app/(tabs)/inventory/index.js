@@ -1,14 +1,18 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
+import { useFocusEffect } from 'expo-router';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, SafeAreaView,
-  Modal, ScrollView, Platform,
+  StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform,
 } from 'react-native';
 import { productsApi } from '../../../src/services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
+import { money, getCurrency } from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import Screen from '../../../src/components/Screen';
+import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
 
-const CATEGORIES = ['All', 'Beverages', 'Snacks', 'Electronics', 'Clothing', 'Other'];
+const DEFAULT_CATEGORIES = ['Beverages', 'Snacks', 'Electronics', 'Clothing', 'Other'];
 
 function StockBadge({ stock, threshold = 5 }) {
   const isOut = stock <= 0;
@@ -22,7 +26,7 @@ function StockBadge({ stock, threshold = 5 }) {
   );
 }
 
-function ProductRow({ item, onEdit, onDelete }) {
+function ProductRow({ item, onEdit, onDelete, onAdjust }) {
   return (
     <View style={styles.row}>
       <View style={{ flex: 1 }}>
@@ -30,10 +34,13 @@ function ProductRow({ item, onEdit, onDelete }) {
         <Text style={styles.rowSku}>SKU: {item.sku || '—'}  •  {item.category || 'Uncategorized'}</Text>
       </View>
       <View style={styles.rowRight}>
-        <Text style={styles.rowPrice}>Rs. {parseFloat(item.price).toFixed(2)}</Text>
+        <Text style={styles.rowPrice}>{money(parseFloat(item.price), 2)}</Text>
         <StockBadge stock={item.stock} threshold={item.low_stock_threshold} />
       </View>
       <View style={styles.rowActions}>
+        <TouchableOpacity style={styles.editBtn} onPress={() => onAdjust(item)}>
+          <Text style={styles.editBtnText}>📥</Text>
+        </TouchableOpacity>
         <TouchableOpacity style={styles.editBtn} onPress={() => onEdit(item)}>
           <Text style={styles.editBtnText}>✏️</Text>
         </TouchableOpacity>
@@ -45,7 +52,97 @@ function ProductRow({ item, onEdit, onDelete }) {
   );
 }
 
-function ProductForm({ product, onSave, onClose }) {
+function StockAdjustModal({ product, onClose, onDone }) {
+  const [mode, setMode] = useState('add'); // 'add' | 'remove'
+  const [qty, setQty] = useState('');
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [history, setHistory] = useState([]);
+
+  React.useEffect(() => {
+    productsApi.stockLog(product.id).then(setHistory).catch(() => {});
+  }, [product.id]);
+
+  const handleApply = async () => {
+    const n = parseInt(qty, 10);
+    if (!n || n <= 0) { Alert.alert('Quantity', 'Enter a quantity greater than zero.'); return; }
+    setSaving(true);
+    try {
+      await productsApi.adjustStock(product.id, mode === 'add' ? n : -n, reason);
+      onDone();
+    } catch (e) {
+      Alert.alert('Could Not Adjust', e.message);
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.overlay}>
+        <View style={styles.adjustCard}>
+          <Text style={styles.adjustTitle}>Adjust Stock</Text>
+          <Text style={styles.adjustSub}>{product.name} • now {product.stock}</Text>
+
+          <View style={styles.modeRow}>
+            {[['add', '+ Add stock'], ['remove', '− Remove']].map(([k, label]) => (
+              <TouchableOpacity
+                key={k}
+                style={[styles.catChip, { flex: 1, alignItems: 'center' }, mode === k && styles.catChipActive]}
+                onPress={() => setMode(k)}
+              >
+                <Text style={[styles.catChipText, mode === k && styles.catChipTextActive]}>{label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <TextInput
+            style={styles.formInput}
+            keyboardType="numeric"
+            value={qty}
+            onChangeText={setQty}
+            placeholder="Quantity"
+            placeholderTextColor={Colors.textDisabled}
+          />
+          <TextInput
+            style={[styles.formInput, { marginTop: Spacing.sm }]}
+            value={reason}
+            onChangeText={setReason}
+            placeholder={mode === 'add' ? 'Reason (e.g. Supplier delivery)' : 'Reason (e.g. Damaged, expired)'}
+            placeholderTextColor={Colors.textDisabled}
+          />
+
+          {history.length > 0 && (
+            <View style={{ marginTop: Spacing.md, maxHeight: 130 }}>
+              <Text style={styles.formLabel}>Recent changes</Text>
+              <ScrollView>
+                {history.map((h) => (
+                  <Text key={h.id} style={styles.historyLine}>
+                    {new Date(h.at).toLocaleDateString()}  {h.delta > 0 ? '+' : ''}{h.delta} → {h.stock_after}  • {h.reason}
+                  </Text>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          <View style={styles.adjustActions}>
+            <TouchableOpacity style={[styles.adjustBtn, { backgroundColor: Colors.secondary }]} onPress={onClose}>
+              <Text style={{ fontWeight: '700', color: Colors.textPrimary }}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.adjustBtn, { backgroundColor: Colors.accent }, saving && { opacity: 0.6 }]}
+              onPress={handleApply}
+              disabled={saving}
+            >
+              {saving ? <ActivityIndicator color="#fff" /> : <Text style={{ fontWeight: '700', color: '#fff' }}>Apply</Text>}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function ProductForm({ product, categories, onSave, onClose }) {
   const [form, setForm] = useState({
     name: product?.name || '',
     sku: product?.sku || '',
@@ -57,6 +154,7 @@ function ProductForm({ product, onSave, onClose }) {
     barcode: product?.barcode || '',
   });
   const [saving, setSaving] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
 
   const field = (label, key, opts = {}) => (
     <View style={styles.formGroup}>
@@ -112,38 +210,98 @@ function ProductForm({ product, onSave, onClose }) {
       <ScrollView style={{ padding: Spacing.lg }} keyboardShouldPersistTaps="handled">
         {field('Product Name *', 'name', { placeholder: 'e.g. Coca-Cola 500ml' })}
         {field('SKU', 'sku', { placeholder: 'e.g. BEV-001' })}
-        {field('Barcode', 'barcode', { placeholder: 'Scan or enter barcode' })}
-        {field('Category', 'category', { placeholder: 'e.g. Beverages' })}
-        {field('Selling Price (Rs.) *', 'price', { keyboardType: 'numeric', placeholder: '0.00' })}
-        {field('Cost Price (Rs.)', 'cost', { keyboardType: 'numeric', placeholder: '0.00' })}
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>Barcode</Text>
+          <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+            <TextInput
+              style={[styles.formInput, { flex: 1 }]}
+              value={form.barcode}
+              onChangeText={(v) => setForm((p) => ({ ...p, barcode: v }))}
+              placeholder="Scan or enter barcode"
+              placeholderTextColor={Colors.textDisabled}
+            />
+            <TouchableOpacity style={styles.scanBtn} onPress={() => setScanOpen(true)}>
+              <Text style={styles.scanBtnText}>▦ Scan</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>Category</Text>
+          <View style={styles.formCatWrap}>
+            {categories.map((c) => {
+              const active = form.category.trim().toLowerCase() === c.toLowerCase();
+              return (
+                <TouchableOpacity
+                  key={c}
+                  style={[styles.catChip, active && styles.catChipActive]}
+                  onPress={() => setForm((p) => ({ ...p, category: active ? '' : c }))}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.catChipText, active && styles.catChipTextActive]}>{c}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <TextInput
+            style={[styles.formInput, { marginTop: Spacing.sm }]}
+            value={form.category}
+            onChangeText={(v) => setForm((p) => ({ ...p, category: v }))}
+            placeholder="Pick one above or type a new category"
+            placeholderTextColor={Colors.textDisabled}
+          />
+        </View>
+        {field(`Selling Price (${getCurrency()}) *`, 'price', { keyboardType: 'numeric', placeholder: '0.00' })}
+        {field(`Cost Price (${getCurrency()})`, 'cost', { keyboardType: 'numeric', placeholder: '0.00' })}
         {field('Stock Qty', 'stock', { keyboardType: 'numeric', placeholder: '0' })}
         {field('Low Stock Alert Threshold', 'low_stock_threshold', { keyboardType: 'numeric', placeholder: '5' })}
       </ScrollView>
+      <BarcodeScannerModal
+        visible={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onScanned={(code) => { setForm((p) => ({ ...p, barcode: code })); setScanOpen(false); }}
+        hint="Point the camera at the product barcode"
+      />
     </SafeAreaView>
   );
 }
 
 export default function InventoryScreen() {
-  const [products, setProducts] = useState([]);
+  const [allProducts, setAllProducts] = useState([]);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
   const [loading, setLoading] = useState(true);
   const [formProduct, setFormProduct] = useState(null); // null = closed, {} = new, {...} = edit
   const [formVisible, setFormVisible] = useState(false);
+  const [adjustProduct, setAdjustProduct] = useState(null);
 
   const fetchProducts = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await productsApi.list(search, category === 'All' ? '' : category);
-      setProducts(data.products || data || []);
+      const data = await productsApi.list(search);
+      setAllProducts(data.products || data || []);
     } catch (e) {
       Alert.alert('Error', e.message);
     } finally {
       setLoading(false);
     }
-  }, [search, category]);
+  }, [search]);
 
-  useEffect(() => { fetchProducts(); }, [fetchProducts]);
+  const categories = useMemo(() => {
+    const seen = new Map();
+    [...DEFAULT_CATEGORIES, ...allProducts.map((p) => (p.category || '').trim())].forEach((c) => {
+      if (c && !seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c);
+    });
+    return [...seen.values()];
+  }, [allProducts]);
+
+  const products = useMemo(
+    () => category === 'All'
+      ? allProducts
+      : allProducts.filter((p) => (p.category || '').toLowerCase() === category.toLowerCase()),
+    [allProducts, category]
+  );
+
+  useFocusEffect(useCallback(() => { fetchProducts(); }, [fetchProducts]));
 
   const handleDelete = (item) => {
     Alert.alert('Delete Product', `Delete "${item.name}"?`, [
@@ -170,8 +328,8 @@ export default function InventoryScreen() {
   const outCount = products.filter((p) => p.stock <= 0).length;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar style="dark" />
+    <Screen>
+      <StatusBar style="light" />
 
       <View style={styles.header}>
         <Text style={styles.headerTitle}>📦 Inventory</Text>
@@ -207,17 +365,28 @@ export default function InventoryScreen() {
       />
 
       {/* Category Filter */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catScroll} contentContainerStyle={{ paddingHorizontal: Spacing.md, gap: Spacing.sm }}>
-        {CATEGORIES.map((c) => (
-          <TouchableOpacity
-            key={c}
-            style={[styles.catChip, category === c && styles.catChipActive]}
-            onPress={() => setCategory(c)}
-          >
-            <Text style={[styles.catChipText, category === c && styles.catChipTextActive]}>{c}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+      <View style={styles.catBar}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.catContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          {['All', ...categories].map((c) => {
+            const active = category === c;
+            return (
+              <TouchableOpacity
+                key={c}
+                style={[styles.catChip, active && styles.catChipActive]}
+                onPress={() => setCategory(c)}
+                activeOpacity={0.7}
+              >
+                <Text style={[styles.catChipText, active && styles.catChipTextActive]} numberOfLines={1}>{c}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
 
       {/* List */}
       {loading ? (
@@ -227,7 +396,7 @@ export default function InventoryScreen() {
           data={products}
           keyExtractor={(item) => String(item.id)}
           renderItem={({ item }) => (
-            <ProductRow item={item} onEdit={openEdit} onDelete={handleDelete} />
+            <ProductRow item={item} onEdit={openEdit} onDelete={handleDelete} onAdjust={setAdjustProduct} />
           )}
           contentContainerStyle={{ paddingBottom: Spacing.xl }}
           showsVerticalScrollIndicator={false}
@@ -237,17 +406,26 @@ export default function InventoryScreen() {
         />
       )}
 
+      {adjustProduct && (
+        <StockAdjustModal
+          product={adjustProduct}
+          onClose={() => setAdjustProduct(null)}
+          onDone={() => { setAdjustProduct(null); fetchProducts(); }}
+        />
+      )}
+
       {/* Product Form Modal */}
       <Modal visible={formVisible} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => setFormVisible(false)}>
         {formVisible && (
           <ProductForm
             product={formProduct && Object.keys(formProduct).length > 0 ? formProduct : null}
+            categories={categories}
             onSave={onSaved}
             onClose={() => setFormVisible(false)}
           />
         )}
       </Modal>
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -293,10 +471,12 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
     elevation: 1,
   },
-  catScroll: { marginVertical: Spacing.sm, maxHeight: 44 },
+  catBar: { height: 52, justifyContent: 'center' },
+  catContent: { paddingHorizontal: Spacing.md, gap: Spacing.sm, alignItems: 'center' },
+  formCatWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
   catChip: {
     borderWidth: 1.5, borderColor: Colors.border,
-    borderRadius: Radius.full, paddingHorizontal: Spacing.md, paddingVertical: 6,
+    borderRadius: Radius.full, paddingHorizontal: Spacing.md, paddingVertical: 7,
     backgroundColor: Colors.primary,
   },
   catChipActive: { borderColor: Colors.accent, backgroundColor: Colors.accentLight },
@@ -329,6 +509,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8, paddingVertical: 2,
   },
   badgeText: { fontSize: 10, fontWeight: '700' },
+
+  scanBtn: {
+    backgroundColor: Colors.accent, borderRadius: Radius.md,
+    paddingHorizontal: Spacing.md, justifyContent: 'center',
+  },
+  scanBtnText: { color: Colors.textOnAccent, fontWeight: '700', fontSize: FontSizes.sm },
+
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: Spacing.md },
+  adjustCard: { backgroundColor: Colors.primary, width: '100%', maxWidth: 440, borderRadius: Radius.lg, padding: Spacing.lg },
+  adjustTitle: { fontSize: FontSizes.lg, fontWeight: '800', color: Colors.textPrimary },
+  adjustSub: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2, marginBottom: Spacing.md },
+  modeRow: { flexDirection: 'row', gap: Spacing.sm, marginBottom: Spacing.md },
+  historyLine: { fontSize: FontSizes.xs, color: Colors.textSecondary, paddingVertical: 2 },
+  adjustActions: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.lg },
+  adjustBtn: { flex: 1, paddingVertical: 12, borderRadius: Radius.md, alignItems: 'center' },
 
   emptyText: { textAlign: 'center', color: Colors.textDisabled, marginTop: 60, fontSize: FontSizes.md },
 

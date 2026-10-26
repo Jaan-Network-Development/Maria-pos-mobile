@@ -1,123 +1,152 @@
 // src/services/api.js
-// Complete API & Storage client for MariaPOS Mobile
+// Local-only data layer for MariaPOS Mobile. Everything is stored on the device.
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
 import {
   INITIAL_PRODUCTS,
-  DUMMY_REPORTS,
   INITIAL_CUSTOMERS,
   INITIAL_SALES,
   INITIAL_CREDIT_BILLS,
-  INITIAL_SHIFT,
-  INITIAL_EXPENSES,
 } from './dummyData';
+import { lineNet, localDateKey, parseDateKey, money, setCurrency } from '../utils/format';
 
-const BASE_URL = 'https://maria-cloud.jaan.lk/api';
+const KEYS = {
+  products: '@mariapos_products_v1',
+  sales: '@mariapos_sales_v1',
+  customers: '@mariapos_customers_v1',
+  creditBills: '@mariapos_credit_bills_v1',
+  repayments: '@mariapos_repayments_v1',
+  stockLog: '@mariapos_stock_log_v1',
+  settings: '@mariapos_settings_v1',
+  parkedCarts: '@mariapos_parked_carts_v1',
+  printer: 'printer_config',
+};
+export const STORAGE_PARKED_CARTS = KEYS.parkedCarts;
 
-const STORAGE_PRODUCTS_KEY = '@mariapos_products_v1';
-const STORAGE_SALES_KEY = '@mariapos_sales_v1';
-const STORAGE_CUSTOMERS_KEY = '@mariapos_customers_v1';
-const STORAGE_CREDIT_BILLS_KEY = '@mariapos_credit_bills_v1';
-const STORAGE_SHIFT_KEY = '@mariapos_shift_v1';
-const STORAGE_EXPENSES_KEY = '@mariapos_expenses_v1';
-
-let _authToken = null;
-
-export function setAuthToken(token) {
-  _authToken = token;
-}
-
-// ── HTTP Request with short timeout ──
-async function request(method, path, body = null, timeoutMs = 3500) {
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(_authToken ? { Authorization: `Bearer ${_authToken}` } : {}),
-  };
-
-  const options = { method, headers };
-  if (body) options.body = JSON.stringify(body);
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const res = await fetch(`${BASE_URL}${path}`, { ...options, signal: controller.signal });
-    clearTimeout(timer);
-
-    if (res.status === 401) throw new Error('UNAUTHORIZED');
-    if (!res.ok) {
-      let msg = `HTTP ${res.status}`;
-      try { msg = (await res.json()).message || msg; } catch (_) {}
-      throw new Error(msg);
-    }
-    return await res.json();
-  } catch (err) {
-    clearTimeout(timer);
-    throw err;
-  }
-}
+const PIN_KEY = 'auth_pin';
+const NAME_KEY = 'auth_name';
 
 // ── Local Storage Helpers ──
-async function getStored(key, initialData) {
-  try {
-    const raw = await AsyncStorage.getItem(key);
-    if (raw) return JSON.parse(raw);
-    await AsyncStorage.setItem(key, JSON.stringify(initialData));
-    return Array.isArray(initialData) ? [...initialData] : { ...initialData };
-  } catch {
-    return Array.isArray(initialData) ? [...initialData] : { ...initialData };
-  }
+async function getStored(key, fallback = []) {
+  const raw = await AsyncStorage.getItem(key);
+  if (!raw) return Array.isArray(fallback) ? [...fallback] : { ...fallback };
+  return JSON.parse(raw);
 }
 
+// Throws on failure so a failed write is never reported as a success
 async function saveStored(key, data) {
-  try {
-    await AsyncStorage.setItem(key, JSON.stringify(data));
-  } catch (e) {
-    console.warn(`Failed saving ${key}`, e);
-  }
+  await AsyncStorage.setItem(key, JSON.stringify(data));
 }
 
-// ── Auth API ──
-export const authApi = {
-  login: async (username, password) => {
-    try {
-      return await request('POST', '/auth/login', { username, password });
-    } catch {
-      return {
-        token: 'demo-jwt-token-active',
-        user: {
-          id: 1,
-          username: username.trim() || 'admin',
-          full_name: username.toLowerCase() === 'admin' ? 'Administrator' : username,
-          role: 'admin',
-          store_name: 'MariaPOS Store 01',
-        },
-      };
-    }
+// Writes several keys in one call so a sale/refund updates everything or nothing
+async function multiSave(entries) {
+  await AsyncStorage.multiSet(entries.map(([k, v]) => [k, JSON.stringify(v)]));
+}
+
+const num = (v) => parseFloat(v) || 0;
+const int = (v) => parseInt(v, 10) || 0;
+const round2 = (n) => Math.round(n * 100) / 100;
+
+// ── Store settings ──
+export const DEFAULT_SETTINGS = {
+  store_name: 'MariaPOS',
+  address: '',
+  phone: '',
+  footer: 'Thank you!',
+  auto_print: true,
+  currency: 'Rs.',
+};
+
+export const settingsApi = {
+  get: async () => {
+    const settings = { ...DEFAULT_SETTINGS, ...(await getStored(KEYS.settings, {})) };
+    setCurrency(settings.currency); // keep amount formatting in sync everywhere
+    return settings;
   },
-  logout: async () => {
-    try {
-      return await request('POST', '/auth/logout');
-    } catch {
-      return { success: true };
-    }
+  save: async (patch) => {
+    const next = { ...(await settingsApi.get()), ...patch };
+    await saveStored(KEYS.settings, next);
+    setCurrency(next.currency);
+    return next;
+  },
+};
+
+// ── Auth API (local PIN, stored in the device keychain) ──
+export const authApi = {
+  isSetup: async () => !!(await SecureStore.getItemAsync(PIN_KEY)),
+
+  setup: async ({ name, pin }) => {
+    if (!/^\d{4,6}$/.test(pin || '')) throw new Error('PIN must be 4 to 6 digits.');
+    await SecureStore.setItemAsync(PIN_KEY, pin);
+    await SecureStore.setItemAsync(NAME_KEY, (name || '').trim() || 'Owner');
+  },
+
+  login: async (pin) => {
+    const saved = await SecureStore.getItemAsync(PIN_KEY);
+    if (!saved || saved !== pin) throw new Error('Incorrect PIN.');
+    const name = (await SecureStore.getItemAsync(NAME_KEY)) || 'Owner';
+    return {
+      token: 'local-session',
+      user: { id: 1, username: name, full_name: name, role: 'owner' },
+    };
+  },
+
+  verifyPin: async (pin) => (await SecureStore.getItemAsync(PIN_KEY)) === pin,
+
+  changePin: async (oldPin, newPin) => {
+    if (!(await authApi.verifyPin(oldPin))) throw new Error('Current PIN is incorrect.');
+    if (!/^\d{4,6}$/.test(newPin || '')) throw new Error('New PIN must be 4 to 6 digits.');
+    await SecureStore.setItemAsync(PIN_KEY, newPin);
+  },
+};
+
+// ── Data lifecycle ──
+export const dataApi = {
+  hasData: async () => {
+    const keys = await AsyncStorage.multiGet([KEYS.products, KEYS.sales, KEYS.customers]);
+    return keys.some(([, v]) => !!v);
+  },
+
+  startEmpty: async () => {
+    await multiSave([
+      [KEYS.products, []],
+      [KEYS.customers, []],
+      [KEYS.sales, []],
+      [KEYS.creditBills, []],
+    ]);
+  },
+
+  loadDemo: async () => {
+    await multiSave([
+      [KEYS.products, INITIAL_PRODUCTS],
+      [KEYS.customers, INITIAL_CUSTOMERS],
+      [KEYS.sales, INITIAL_SALES],
+      [KEYS.creditBills, INITIAL_CREDIT_BILLS],
+    ]);
+  },
+
+  // Wipes business data. Store settings, printer config, and the PIN are kept.
+  clearAll: async () => {
+    await AsyncStorage.multiRemove([
+      KEYS.products, KEYS.sales, KEYS.customers, KEYS.creditBills,
+      KEYS.repayments, KEYS.stockLog, KEYS.parkedCarts,
+    ]);
   },
 };
 
 // ── Products API ──
+const findBarcodeClash = (items, barcode, ownId) => {
+  const code = (barcode || '').trim();
+  if (!code) return null;
+  return items.find((p) => p.id !== ownId && (p.barcode || '').trim() === code) || null;
+};
+
 export const productsApi = {
   list: async (search = '', category = '') => {
-    try {
-      const remote = await request('GET', `/products?search=${encodeURIComponent(search)}&category=${encodeURIComponent(category)}`);
-      if (Array.isArray(remote) && remote.length > 0) return remote;
-      if (remote && Array.isArray(remote.products) && remote.products.length > 0) return remote.products;
-    } catch {}
-
-    let items = await getStored(STORAGE_PRODUCTS_KEY, INITIAL_PRODUCTS);
+    let items = await getStored(KEYS.products);
 
     if (category && category !== 'All') {
-      items = items.filter(
-        (p) => (p.category || '').toLowerCase() === category.toLowerCase()
-      );
+      items = items.filter((p) => (p.category || '').toLowerCase() === category.toLowerCase());
     }
 
     if (search && search.trim()) {
@@ -134,259 +163,334 @@ export const productsApi = {
   },
 
   get: async (id) => {
-    try {
-      return await request('GET', `/products/${id}`);
-    } catch {}
-    const items = await getStored(STORAGE_PRODUCTS_KEY, INITIAL_PRODUCTS);
+    const items = await getStored(KEYS.products);
     return items.find((p) => p.id === id) || null;
   },
 
+  findByBarcode: async (code) => {
+    const c = (code || '').trim();
+    if (!c) return null;
+    const items = await getStored(KEYS.products);
+    return items.find((p) => (p.barcode || '').trim() === c || (p.sku || '').trim() === c) || null;
+  },
+
   create: async (data) => {
-    try {
-      return await request('POST', '/inventory/product', data);
-    } catch {}
-    const items = await getStored(STORAGE_PRODUCTS_KEY, INITIAL_PRODUCTS);
+    const items = await getStored(KEYS.products);
+    const clash = findBarcodeClash(items, data.barcode);
+    if (clash) throw new Error(`Barcode already used by "${clash.name}".`);
+
     const newProduct = {
       ...data,
       id: `prod-${Date.now()}`,
-      price: parseFloat(data.price) || 0,
-      cost: parseFloat(data.cost) || 0,
-      stock: parseInt(data.stock) || 0,
-      low_stock_threshold: parseInt(data.low_stock_threshold) || 5,
+      price: num(data.price),
+      cost: num(data.cost),
+      stock: Math.max(0, int(data.stock)),
+      low_stock_threshold: int(data.low_stock_threshold) || 5,
     };
     items.unshift(newProduct);
-    await saveStored(STORAGE_PRODUCTS_KEY, items);
+
+    const entries = [[KEYS.products, items]];
+    if (newProduct.stock > 0) {
+      const log = await getStored(KEYS.stockLog);
+      log.unshift({
+        id: `sl-${Date.now()}`,
+        product_id: newProduct.id,
+        product_name: newProduct.name,
+        delta: newProduct.stock,
+        stock_after: newProduct.stock,
+        reason: 'Opening stock',
+        at: new Date().toISOString(),
+      });
+      entries.push([KEYS.stockLog, log]);
+    }
+    await multiSave(entries);
     return newProduct;
   },
 
   update: async (id, data) => {
-    try {
-      return await request('PUT', `/inventory/product/${id}`, data);
-    } catch {}
-    const items = await getStored(STORAGE_PRODUCTS_KEY, INITIAL_PRODUCTS);
+    const items = await getStored(KEYS.products);
     const idx = items.findIndex((p) => p.id === id);
-    if (idx !== -1) {
-      items[idx] = {
-        ...items[idx],
-        ...data,
-        price: parseFloat(data.price ?? items[idx].price) || 0,
-        cost: parseFloat(data.cost ?? items[idx].cost) || 0,
-        stock: parseInt(data.stock ?? items[idx].stock) || 0,
-        low_stock_threshold: parseInt(data.low_stock_threshold ?? items[idx].low_stock_threshold) || 5,
-      };
-      await saveStored(STORAGE_PRODUCTS_KEY, items);
-      return items[idx];
+    if (idx === -1) return null;
+
+    const clash = findBarcodeClash(items, data.barcode, id);
+    if (clash) throw new Error(`Barcode already used by "${clash.name}".`);
+
+    const prev = items[idx];
+    items[idx] = {
+      ...prev,
+      ...data,
+      price: num(data.price ?? prev.price),
+      cost: num(data.cost ?? prev.cost),
+      stock: Math.max(0, int(data.stock ?? prev.stock)),
+      low_stock_threshold: int(data.low_stock_threshold ?? prev.low_stock_threshold) || 5,
+    };
+
+    const entries = [[KEYS.products, items]];
+    if (items[idx].stock !== prev.stock) {
+      const log = await getStored(KEYS.stockLog);
+      log.unshift({
+        id: `sl-${Date.now()}`,
+        product_id: id,
+        product_name: items[idx].name,
+        delta: items[idx].stock - prev.stock,
+        stock_after: items[idx].stock,
+        reason: 'Edited in product form',
+        at: new Date().toISOString(),
+      });
+      entries.push([KEYS.stockLog, log]);
     }
-    return null;
+    await multiSave(entries);
+    return items[idx];
   },
 
   remove: async (id) => {
-    try {
-      return await request('DELETE', `/inventory/product/${id}`);
-    } catch {}
-    let items = await getStored(STORAGE_PRODUCTS_KEY, INITIAL_PRODUCTS);
-    items = items.filter((p) => p.id !== id);
-    await saveStored(STORAGE_PRODUCTS_KEY, items);
+    const items = (await getStored(KEYS.products)).filter((p) => p.id !== id);
+    await saveStored(KEYS.products, items);
     return { success: true };
   },
 
-  resetDefaults: async () => {
-    await saveStored(STORAGE_PRODUCTS_KEY, INITIAL_PRODUCTS);
-    return [...INITIAL_PRODUCTS];
+  // delta > 0 = restock, delta < 0 = write-off / correction
+  adjustStock: async (id, delta, reason = '') => {
+    const d = int(delta);
+    if (!d) throw new Error('Enter a quantity other than zero.');
+    const items = await getStored(KEYS.products);
+    const idx = items.findIndex((p) => p.id === id);
+    if (idx === -1) throw new Error('Product not found.');
+    const next = items[idx].stock + d;
+    if (next < 0) throw new Error(`Only ${items[idx].stock} in stock; cannot remove ${-d}.`);
+    items[idx].stock = next;
+
+    const log = await getStored(KEYS.stockLog);
+    log.unshift({
+      id: `sl-${Date.now()}`,
+      product_id: id,
+      product_name: items[idx].name,
+      delta: d,
+      stock_after: next,
+      reason: reason.trim() || (d > 0 ? 'Restock' : 'Stock correction'),
+      at: new Date().toISOString(),
+    });
+    await multiSave([[KEYS.products, items], [KEYS.stockLog, log]]);
+    return items[idx];
+  },
+
+  stockLog: async (productId) => {
+    const log = await getStored(KEYS.stockLog);
+    return log.filter((l) => l.product_id === productId).slice(0, 15);
   },
 };
 
 // ── Customers API ──
 export const customersApi = {
   list: async (search = '') => {
-    let list = await getStored(STORAGE_CUSTOMERS_KEY, INITIAL_CUSTOMERS);
+    let list = await getStored(KEYS.customers);
     if (search && search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) ||
-          (c.phone && c.phone.includes(q))
+        (c) => (c.name || '').toLowerCase().includes(q) || (c.phone && c.phone.includes(q))
       );
     }
     return list;
   },
 
   get: async (id) => {
-    const list = await getStored(STORAGE_CUSTOMERS_KEY, INITIAL_CUSTOMERS);
+    const list = await getStored(KEYS.customers);
     return list.find((c) => c.id === id) || null;
   },
 
   create: async (data) => {
-    const list = await getStored(STORAGE_CUSTOMERS_KEY, INITIAL_CUSTOMERS);
+    const list = await getStored(KEYS.customers);
     const newCust = {
       ...data,
       id: `cust-${Date.now()}`,
-      credit_limit: parseFloat(data.credit_limit) || 10000.00,
-      credit_balance: 0.00,
-      total_spent: 0.00,
+      credit_limit: data.credit_limit === '' ? 10000 : num(data.credit_limit),
+      credit_balance: 0,
+      total_spent: 0,
     };
     list.unshift(newCust);
-    await saveStored(STORAGE_CUSTOMERS_KEY, list);
+    await saveStored(KEYS.customers, list);
     return newCust;
   },
 
   update: async (id, data) => {
-    const list = await getStored(STORAGE_CUSTOMERS_KEY, INITIAL_CUSTOMERS);
+    const list = await getStored(KEYS.customers);
     const idx = list.findIndex((c) => c.id === id);
-    if (idx !== -1) {
-      list[idx] = { ...list[idx], ...data };
-      await saveStored(STORAGE_CUSTOMERS_KEY, list);
-      return list[idx];
+    if (idx === -1) return null;
+    list[idx] = {
+      ...list[idx],
+      name: data.name ?? list[idx].name,
+      phone: data.phone ?? list[idx].phone,
+      address: data.address ?? list[idx].address,
+      notes: data.notes ?? list[idx].notes,
+      credit_limit: data.credit_limit === undefined ? list[idx].credit_limit : num(data.credit_limit),
+    };
+    await saveStored(KEYS.customers, list);
+    return list[idx];
+  },
+
+  remove: async (id) => {
+    const list = await getStored(KEYS.customers);
+    const cust = list.find((c) => c.id === id);
+    if (!cust) throw new Error('Customer not found');
+    if ((cust.credit_balance || 0) > 0.009) {
+      throw new Error('This customer still owes money. Record the repayment before deleting.');
     }
-    return null;
+    await saveStored(KEYS.customers, list.filter((c) => c.id !== id));
+    return { success: true };
   },
 
   getCreditBills: async (customerId) => {
-    const bills = await getStored(STORAGE_CREDIT_BILLS_KEY, INITIAL_CREDIT_BILLS);
+    const bills = await getStored(KEYS.creditBills);
     return bills.filter((b) => b.customer_id === customerId);
   },
 
   recordRepayment: async ({ customerId, amount, paymentMethod = 'Cash', notes = '' }) => {
-    const customers = await getStored(STORAGE_CUSTOMERS_KEY, INITIAL_CUSTOMERS);
-    const bills = await getStored(STORAGE_CREDIT_BILLS_KEY, INITIAL_CREDIT_BILLS);
+    const customers = await getStored(KEYS.customers);
+    const bills = await getStored(KEYS.creditBills);
+    const repayments = await getStored(KEYS.repayments);
     const custIdx = customers.findIndex((c) => c.id === customerId);
     if (custIdx === -1) throw new Error('Customer not found');
 
     const payAmount = parseFloat(amount);
     if (isNaN(payAmount) || payAmount <= 0) throw new Error('Invalid repayment amount');
+    const balance = customers[custIdx].credit_balance || 0;
+    if (payAmount > balance + 0.009) {
+      throw new Error(`Amount exceeds the outstanding balance (${money(balance)}).`);
+    }
 
-    // Deduct from customer credit balance
-    customers[custIdx].credit_balance = Math.max(0, customers[custIdx].credit_balance - payAmount);
-    await saveStored(STORAGE_CUSTOMERS_KEY, customers);
+    customers[custIdx].credit_balance = Math.max(0, round2(balance - payAmount));
 
-    // Apply towards oldest unpaid credit bills
+    // Apply towards the oldest unpaid credit bills first
     let remainingToApply = payAmount;
-    for (let bill of bills) {
-      if (bill.customer_id === customerId && bill.remaining_amount > 0 && remainingToApply > 0) {
-        const applyNow = Math.min(bill.remaining_amount, remainingToApply);
-        bill.paid_amount += applyNow;
-        bill.remaining_amount -= applyNow;
-        bill.status = bill.remaining_amount <= 0.01 ? 'paid' : 'partial';
-        remainingToApply -= applyNow;
-      }
-    }
-    await saveStored(STORAGE_CREDIT_BILLS_KEY, bills);
-
-    // If paid by cash, record into active shift
-    if (paymentMethod === 'Cash') {
-      try {
-        await shiftApi.cashIn({
-          amount: payAmount,
-          reason: `Credit repayment from ${customers[custIdx].name}`,
-        });
-      } catch (_) {}
+    const ordered = bills
+      .filter((b) => b.customer_id === customerId && b.remaining_amount > 0)
+      .sort((a, b) => new Date(a.date) - new Date(b.date));
+    for (const bill of ordered) {
+      if (remainingToApply <= 0) break;
+      const applyNow = Math.min(bill.remaining_amount, remainingToApply);
+      bill.paid_amount = round2(bill.paid_amount + applyNow);
+      bill.remaining_amount = round2(bill.remaining_amount - applyNow);
+      bill.status = bill.remaining_amount <= 0.01 ? 'paid' : 'partial';
+      remainingToApply -= applyNow;
     }
 
-    return {
-      success: true,
-      updated_balance: customers[custIdx].credit_balance,
-      repayment_id: `pay-${Date.now()}`,
-    };
+    const repaymentId = `pay-${Date.now()}`;
+    repayments.unshift({
+      id: repaymentId,
+      customer_id: customerId,
+      customer_name: customers[custIdx].name,
+      amount: payAmount,
+      method: paymentMethod,
+      notes,
+      at: new Date().toISOString(),
+    });
+
+    await multiSave([
+      [KEYS.customers, customers],
+      [KEYS.creditBills, bills],
+      [KEYS.repayments, repayments],
+    ]);
+
+    return { success: true, updated_balance: customers[custIdx].credit_balance, repayment_id: repaymentId };
   },
 };
 
 // ── Sales History & Returns API ──
 export const salesApi = {
   create: async (data) => {
+    if (!Array.isArray(data.items) || data.items.length === 0) throw new Error('Cart is empty.');
+
+    const products = await getStored(KEYS.products);
+    const customers = await getStored(KEYS.customers);
+    const bills = await getStored(KEYS.creditBills);
+    const sales = await getStored(KEYS.sales);
+
+    // Re-check stock against what is actually stored right now
+    for (const cartItem of data.items) {
+      const prod = products.find((p) => p.id === cartItem.id);
+      if (prod && prod.stock < (cartItem.qty || 1)) {
+        throw new Error(
+          prod.stock <= 0
+            ? `"${prod.name}" is out of stock.`
+            : `Only ${prod.stock} of "${prod.name}" left in stock.`
+        );
+      }
+    }
+
+    const cIdx = data.customer_id ? customers.findIndex((c) => c.id === data.customer_id) : -1;
+    if (data.payment_method === 'Credit') {
+      if (cIdx === -1) throw new Error('Select a registered customer for credit sales.');
+      const c = customers[cIdx];
+      const available = (c.credit_limit || 0) - (c.credit_balance || 0);
+      if (data.total > available + 0.009) {
+        throw new Error(`Exceeds available credit (${money(available)}).`);
+      }
+    }
+
     const saleId = `sale-${Date.now()}`;
-    const receiptNo = data.receiptNo || `REC-${Date.now().toString().slice(-6)}`;
+    const receiptNo = data.receipt_no || data.receiptNo || `RCP-${Date.now().toString().slice(-6)}`;
+
+    // Snapshot cost on each line so profit stays correct if the product cost changes later
+    const items = data.items.map((i) => {
+      const prod = products.find((p) => p.id === i.id);
+      return { ...i, cost: prod ? prod.cost || 0 : i.cost || 0 };
+    });
+
     const saleRecord = {
       ...data,
+      items,
       id: saleId,
       receipt_no: receiptNo,
       created_at: new Date().toISOString(),
       status: 'completed',
     };
-
-    // 1. Save sale history
-    const sales = await getStored(STORAGE_SALES_KEY, INITIAL_SALES);
     sales.unshift(saleRecord);
-    await saveStored(STORAGE_SALES_KEY, sales);
 
-    // 2. Deduct product stock
-    try {
-      const items = await getStored(STORAGE_PRODUCTS_KEY, INITIAL_PRODUCTS);
-      if (Array.isArray(data.items)) {
-        data.items.forEach((cartItem) => {
-          const prod = items.find((p) => p.id === cartItem.id);
-          if (prod) {
-            prod.stock = Math.max(0, prod.stock - (cartItem.qty || 1));
-          }
-        });
-        await saveStored(STORAGE_PRODUCTS_KEY, items);
-      }
-    } catch (e) {
-      console.warn('Failed updating inventory from sale', e);
-    }
+    items.forEach((cartItem) => {
+      const prod = products.find((p) => p.id === cartItem.id);
+      if (prod) prod.stock = Math.max(0, prod.stock - (cartItem.qty || 1));
+    });
 
-    // 3. If credit sale, update customer balance & create credit bill
-    if (data.payment_method === 'Credit' && data.customer_id) {
-      try {
-        const customers = await getStored(STORAGE_CUSTOMERS_KEY, INITIAL_CUSTOMERS);
-        const cIdx = customers.findIndex((c) => c.id === data.customer_id);
-        if (cIdx !== -1) {
-          customers[cIdx].credit_balance = (customers[cIdx].credit_balance || 0) + data.total;
-          customers[cIdx].total_spent = (customers[cIdx].total_spent || 0) + data.total;
-          await saveStored(STORAGE_CUSTOMERS_KEY, customers);
-        }
-
-        const bills = await getStored(STORAGE_CREDIT_BILLS_KEY, INITIAL_CREDIT_BILLS);
+    if (cIdx !== -1) {
+      customers[cIdx].total_spent = (customers[cIdx].total_spent || 0) + data.total;
+      if (data.payment_method === 'Credit') {
+        customers[cIdx].credit_balance = round2((customers[cIdx].credit_balance || 0) + data.total);
         bills.unshift({
           id: `cb-${Date.now()}`,
           customer_id: data.customer_id,
-          customer_name: data.customer_name || 'Customer',
+          customer_name: data.customer_name || customers[cIdx].name,
           sale_id: saleId,
           receipt_no: receiptNo,
-          date: new Date().toISOString(),
+          date: saleRecord.created_at,
           total_amount: data.total,
-          paid_amount: 0.00,
+          paid_amount: 0,
           remaining_amount: data.total,
           status: 'pending',
         });
-        await saveStored(STORAGE_CREDIT_BILLS_KEY, bills);
-      } catch (e) {
-        console.warn('Failed saving credit bill', e);
       }
-    } else if (data.customer_id) {
-      // Update customer total spend
-      try {
-        const customers = await getStored(STORAGE_CUSTOMERS_KEY, INITIAL_CUSTOMERS);
-        const cIdx = customers.findIndex((c) => c.id === data.customer_id);
-        if (cIdx !== -1) {
-          customers[cIdx].total_spent = (customers[cIdx].total_spent || 0) + data.total;
-          await saveStored(STORAGE_CUSTOMERS_KEY, customers);
-        }
-      } catch (_) {}
     }
 
-    // 4. If cash sale, update active shift cash
-    if (data.payment_method === 'Cash') {
-      try {
-        const shift = await shiftApi.getCurrent();
-        if (shift && shift.status === 'open') {
-          shift.cash_sales = (shift.cash_sales || 0) + data.total;
-          await saveStored(STORAGE_SHIFT_KEY, shift);
-        }
-      } catch (_) {}
-    }
+    await multiSave([
+      [KEYS.sales, sales],
+      [KEYS.products, products],
+      [KEYS.customers, customers],
+      [KEYS.creditBills, bills],
+    ]);
 
-    return { success: true, receipt_no: receiptNo, sale_id: saleId };
+    return { success: true, receipt_no: receiptNo, sale_id: saleId, sale: saleRecord };
   },
 
   list: async (search = '', filter = 'All') => {
-    const sales = await getStored(STORAGE_SALES_KEY, INITIAL_SALES);
+    const sales = await getStored(KEYS.sales);
     let list = [...sales];
 
     if (filter === 'Today') {
-      const todayStr = new Date().toISOString().slice(0, 10);
-      list = list.filter((s) => (s.created_at || '').slice(0, 10) === todayStr);
+      const today = localDateKey(new Date());
+      list = list.filter((s) => s.created_at && localDateKey(s.created_at) === today);
     } else if (filter === 'Credit') {
       list = list.filter((s) => s.payment_method === 'Credit');
+    } else if (filter === 'Refunded') {
+      list = list.filter((s) => s.status === 'refunded' || s.status === 'partially_refunded');
     }
 
     if (search && search.trim()) {
@@ -403,214 +507,187 @@ export const salesApi = {
   },
 
   get: async (id) => {
-    const sales = await getStored(STORAGE_SALES_KEY, INITIAL_SALES);
+    const sales = await getStored(KEYS.sales);
     return sales.find((s) => s.id === id || s.receipt_no === id) || null;
   },
 
-  refund: async (saleId, { reason = 'Customer Return', items = [] }) => {
-    const sales = await getStored(STORAGE_SALES_KEY, INITIAL_SALES);
-    const saleIdx = sales.findIndex((s) => s.id === saleId || s.receipt_no === saleId);
-    if (saleIdx === -1) throw new Error('Sale not found');
+  // items: [{ id, qty }] to return. Omit to return everything still outstanding.
+  refund: async (saleId, { reason = 'Customer Return', items } = {}) => {
+    const sales = await getStored(KEYS.sales);
+    const sale = sales.find((s) => s.id === saleId || s.receipt_no === saleId);
+    if (!sale) throw new Error('Sale not found');
+    if (sale.status === 'refunded') throw new Error('This transaction is already fully refunded.');
 
-    const targetSale = sales[saleIdx];
-    if (targetSale.status === 'refunded') {
-      throw new Error('This transaction is already refunded.');
+    const refundedQty = sale.refunded_qty || {};
+    const outstanding = (line) => (line.qty || 0) - (refundedQty[line.id] || 0);
+
+    const requested = (items && items.length > 0
+      ? items
+      : sale.items.map((l) => ({ id: l.id, qty: outstanding(l) }))
+    ).filter((r) => r.qty > 0);
+    if (requested.length === 0) throw new Error('Select at least one item to return.');
+
+    const ratio = sale.subtotal > 0 ? sale.total / sale.subtotal : 1; // bill-level discount share
+    let amount = 0;
+    const returned = [];
+    for (const r of requested) {
+      const line = sale.items.find((l) => l.id === r.id);
+      if (!line) throw new Error('Item not found on this sale.');
+      const qty = Math.min(r.qty, outstanding(line));
+      if (qty <= 0) throw new Error(`"${line.name}" is already returned.`);
+      amount += lineNet({ ...line, qty }) * ratio;
+      refundedQty[line.id] = (refundedQty[line.id] || 0) + qty;
+      returned.push({ id: line.id, name: line.name, qty });
     }
+    amount = round2(Math.min(amount, sale.total - (sale.refunded_amount || 0)));
 
-    // 1. Mark sale as refunded
-    targetSale.status = 'refunded';
-    targetSale.refund_reason = reason;
-    targetSale.refunded_at = new Date().toISOString();
-    await saveStored(STORAGE_SALES_KEY, sales);
+    const allBack = sale.items.every((l) => outstanding(l) <= 0);
+    sale.refunded_qty = refundedQty;
+    sale.refunded_amount = round2((sale.refunded_amount || 0) + amount);
+    sale.status = allBack ? 'refunded' : 'partially_refunded';
+    sale.refund_reason = reason;
+    sale.refunded_at = new Date().toISOString();
+    sale.refunds = [...(sale.refunds || []), { at: sale.refunded_at, reason, amount, items: returned }];
 
-    // 2. Return items back to stock
-    try {
-      const products = await getStored(STORAGE_PRODUCTS_KEY, INITIAL_PRODUCTS);
-      const itemsToRestock = items.length > 0 ? items : targetSale.items;
-      itemsToRestock.forEach((i) => {
-        const prod = products.find((p) => p.id === i.id || p.name === i.name);
-        if (prod) {
-          prod.stock += (i.qty || 1);
-        }
-      });
-      await saveStored(STORAGE_PRODUCTS_KEY, products);
-    } catch (e) {
-      console.warn('Failed restoring inventory on refund', e);
-    }
-
-    // 3. If credit sale, reverse credit balance
-    if (targetSale.payment_method === 'Credit' && targetSale.customer_id) {
-      try {
-        const customers = await getStored(STORAGE_CUSTOMERS_KEY, INITIAL_CUSTOMERS);
-        const cIdx = customers.findIndex((c) => c.id === targetSale.customer_id);
-        if (cIdx !== -1) {
-          customers[cIdx].credit_balance = Math.max(0, customers[cIdx].credit_balance - targetSale.total);
-          await saveStored(STORAGE_CUSTOMERS_KEY, customers);
-        }
-      } catch (_) {}
-    } else if (targetSale.payment_method === 'Cash') {
-      // Record cash out from shift
-      try {
-        await shiftApi.cashOut({
-          amount: targetSale.total,
-          reason: `Refund for ${targetSale.receipt_no}: ${reason}`,
-        });
-      } catch (_) {}
-    }
-
-    return { success: true, sale: targetSale };
-  },
-};
-
-// ── Till & Shift Management API ──
-export const shiftApi = {
-  getCurrent: async () => {
-    return await getStored(STORAGE_SHIFT_KEY, INITIAL_SHIFT);
-  },
-
-  openShift: async ({ openingFloat = 5000, cashier = 'Admin' }) => {
-    const newShift = {
-      id: `shift-${Date.now()}`,
-      status: 'open',
-      opened_at: new Date().toISOString(),
-      closed_at: null,
-      cashier,
-      opening_float: parseFloat(openingFloat) || 0,
-      cash_sales: 0,
-      cash_in: 0,
-      cash_out: 0,
-      cash_in_entries: [],
-      cash_out_entries: [],
-      closed_summary: null,
-    };
-    await saveStored(STORAGE_SHIFT_KEY, newShift);
-    return newShift;
-  },
-
-  cashIn: async ({ amount, reason }) => {
-    const shift = await shiftApi.getCurrent();
-    if (!shift || shift.status !== 'open') throw new Error('No open shift found. Open a shift first.');
-
-    const amt = parseFloat(amount);
-    if (isNaN(amt) || amt <= 0) throw new Error('Enter a valid amount');
-
-    shift.cash_in = (shift.cash_in || 0) + amt;
-    if (!shift.cash_in_entries) shift.cash_in_entries = [];
-    shift.cash_in_entries.unshift({
-      id: `cin-${Date.now()}`,
-      amount: amt,
-      reason: reason || 'Float Top-up',
-      timestamp: new Date().toISOString(),
+    const products = await getStored(KEYS.products);
+    returned.forEach((r) => {
+      const prod = products.find((p) => p.id === r.id);
+      if (prod) prod.stock += r.qty;
     });
 
-    await saveStored(STORAGE_SHIFT_KEY, shift);
-    return shift;
-  },
+    const entries = [[KEYS.sales, sales], [KEYS.products, products]];
 
-  cashOut: async ({ amount, reason }) => {
-    const shift = await shiftApi.getCurrent();
-    if (!shift || shift.status !== 'open') throw new Error('No open shift found.');
-
-    const amt = parseFloat(amount);
-    if (isNaN(amt) || amt <= 0) throw new Error('Enter a valid amount');
-
-    shift.cash_out = (shift.cash_out || 0) + amt;
-    if (!shift.cash_out_entries) shift.cash_out_entries = [];
-    shift.cash_out_entries.unshift({
-      id: `cout-${Date.now()}`,
-      amount: amt,
-      reason: reason || 'Payout / Expense',
-      timestamp: new Date().toISOString(),
-    });
-
-    await saveStored(STORAGE_SHIFT_KEY, shift);
-    return shift;
-  },
-
-  closeShift: async ({ countedCash, notes = '' }) => {
-    const shift = await shiftApi.getCurrent();
-    if (!shift || shift.status !== 'open') throw new Error('No open shift to close.');
-
-    const actualCount = parseFloat(countedCash) || 0;
-    const expected = (shift.opening_float || 0) + (shift.cash_sales || 0) + (shift.cash_in || 0) - (shift.cash_out || 0);
-    const variance = actualCount - expected;
-
-    shift.status = 'closed';
-    shift.closed_at = new Date().toISOString();
-    shift.closed_summary = {
-      opening_float: shift.opening_float,
-      cash_sales: shift.cash_sales,
-      cash_in: shift.cash_in,
-      cash_out: shift.cash_out,
-      expected_cash: expected,
-      actual_counted: actualCount,
-      variance, // 0 = balanced, >0 = over, <0 = short
-      notes,
-    };
-
-    await saveStored(STORAGE_SHIFT_KEY, shift);
-    return shift;
-  },
-};
-
-// ── Expenses API ──
-export const expensesApi = {
-  list: async () => {
-    return await getStored(STORAGE_EXPENSES_KEY, INITIAL_EXPENSES);
-  },
-
-  create: async (data) => {
-    const expenses = await getStored(STORAGE_EXPENSES_KEY, INITIAL_EXPENSES);
-    const amt = parseFloat(data.amount) || 0;
-    const newExp = {
-      ...data,
-      id: `exp-${Date.now()}`,
-      amount: amt,
-      date: new Date().toISOString(),
-    };
-    expenses.unshift(newExp);
-    await saveStored(STORAGE_EXPENSES_KEY, expenses);
-
-    // If marked as paid from till, record Cash Out in active shift
-    if (data.paid_from_till) {
-      try {
-        await shiftApi.cashOut({
-          amount: amt,
-          reason: `Expense: ${data.title} (${data.category})`,
-        });
-      } catch (_) {}
+    // Credit sale: shrink the bill and the customer's debt (never below what is still owed)
+    if (sale.payment_method === 'Credit' && sale.customer_id) {
+      const customers = await getStored(KEYS.customers);
+      const bills = await getStored(KEYS.creditBills);
+      const cust = customers.find((c) => c.id === sale.customer_id);
+      const bill = bills.find((b) => b.sale_id === sale.id);
+      let reduction = amount;
+      if (bill) {
+        reduction = Math.min(bill.remaining_amount, amount);
+        bill.total_amount = round2(bill.total_amount - amount);
+        bill.remaining_amount = round2(bill.remaining_amount - reduction);
+        bill.status = bill.remaining_amount <= 0.01 ? 'paid' : bill.paid_amount > 0 ? 'partial' : 'pending';
+      }
+      if (cust) {
+        cust.credit_balance = Math.max(0, round2((cust.credit_balance || 0) - reduction));
+        cust.total_spent = Math.max(0, round2((cust.total_spent || 0) - amount));
+      }
+      entries.push([KEYS.customers, customers], [KEYS.creditBills, bills]);
     }
 
-    return newExp;
-  },
-
-  remove: async (id) => {
-    let expenses = await getStored(STORAGE_EXPENSES_KEY, INITIAL_EXPENSES);
-    expenses = expenses.filter((e) => e.id !== id);
-    await saveStored(STORAGE_EXPENSES_KEY, expenses);
-    return { success: true };
+    await multiSave(entries);
+    return { success: true, sale, amount };
   },
 };
 
-// ── Reports API ──
-export const reportsApi = {
-  daily: async (range = 'Today') => {
-    const base = DUMMY_REPORTS[range] || DUMMY_REPORTS.Today;
-    const localSales = await getStored(STORAGE_SALES_KEY, INITIAL_SALES);
+// ── Reports API (computed from stored sales) ──
+const DAY = 86400000;
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
-    const completed = localSales.filter((s) => s.status !== 'refunded');
-    const addedRevenue = completed.reduce((acc, s) => acc + (parseFloat(s.total) || 0), 0);
-    const total_transactions = base.total_transactions + completed.length;
-    const total_revenue = base.total_revenue + addedRevenue;
-
+export function rangeBounds(range, from, to) {
+  const now = new Date();
+  const today = startOfDay(now);
+  if (range === 'Today') return { start: today, end: new Date(today.getTime() + DAY) };
+  if (range === 'This Week') {
+    const monday = new Date(today.getTime() - ((today.getDay() + 6) % 7) * DAY);
+    return { start: monday, end: new Date(monday.getTime() + 7 * DAY) };
+  }
+  if (range === 'This Month') {
     return {
-      ...base,
-      total_revenue,
-      total_transactions,
-      avg_bill: total_transactions > 0 ? total_revenue / total_transactions : base.avg_bill,
+      start: new Date(now.getFullYear(), now.getMonth(), 1),
+      end: new Date(now.getFullYear(), now.getMonth() + 1, 1),
+    };
+  }
+  const f = parseDateKey(from);
+  const t = parseDateKey(to);
+  if (!f || !t) throw new Error('Enter dates as YYYY-MM-DD.');
+  if (t < f) throw new Error('"To" date is before "From" date.');
+  if ((t - f) / DAY > 92) throw new Error('Custom range is limited to 93 days.');
+  return { start: f, end: new Date(t.getTime() + DAY) };
+}
+
+export const reportsApi = {
+  summary: async (range = 'Today', from = '', to = '') => {
+    const { start, end } = rangeBounds(range, from, to);
+    const sales = await getStored(KEYS.sales);
+    const products = await getStored(KEYS.products);
+    const customers = await getStored(KEYS.customers);
+    const repayments = await getStored(KEYS.repayments);
+
+    const costById = Object.fromEntries(products.map((p) => [p.id, p.cost || 0]));
+    const inRange = (iso) => {
+      const t = new Date(iso).getTime();
+      return t >= start.getTime() && t < end.getTime();
+    };
+
+    // Chart buckets: hourly for a single day, otherwise one per day
+    const hourly = range === 'Today';
+    const bucketCount = hourly ? 24 : Math.round((end - start) / DAY);
+    const series = new Array(bucketCount).fill(0);
+
+    let revenue = 0, cost = 0, transactions = 0, itemsSold = 0;
+    const payments = {};
+    const top = {};
+
+    for (const s of sales) {
+      if (!s.created_at || !inRange(s.created_at)) continue;
+      const ratio = s.subtotal > 0 ? s.total / s.subtotal : 1;
+      const rq = s.refunded_qty || {};
+      const net = Math.max(0, (s.total || 0) - (s.refunded_amount || 0));
+      if (s.status !== 'refunded') transactions += 1;
+      revenue += net;
+      payments[s.payment_method] = (payments[s.payment_method] || 0) + net;
+
+      const created = new Date(s.created_at);
+      const bucket = hourly ? created.getHours() : Math.floor((startOfDay(created) - start) / DAY);
+      if (bucket >= 0 && bucket < bucketCount) series[bucket] += net;
+
+      for (const l of s.items || []) {
+        const qty = (l.qty || 0) - (rq[l.id] || 0);
+        if (qty <= 0) continue;
+        itemsSold += qty;
+        const lineRevenue = lineNet({ ...l, qty }) * ratio;
+        cost += qty * (l.cost ?? costById[l.id] ?? 0);
+        const key = l.id || l.name;
+        top[key] = top[key] || { id: key, name: l.name, qty_sold: 0, revenue: 0 };
+        top[key].qty_sold += qty;
+        top[key].revenue += lineRevenue;
+      }
+    }
+
+    const repaid = repayments.filter((r) => inRange(r.at));
+    const repaymentsCash = repaid.filter((r) => r.method === 'Cash').reduce((a, r) => a + r.amount, 0);
+    const repaymentsTotal = repaid.reduce((a, r) => a + r.amount, 0);
+
+    const labels = series.map((_, i) => {
+      if (hourly) return i % 4 === 0 ? `${i}h` : '';
+      const d = new Date(start.getTime() + i * DAY);
+      if (bucketCount <= 7) return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+      return i % Math.ceil(bucketCount / 6) === 0 ? String(d.getDate()) : '';
+    });
+
+    const threshold = (p) => p.low_stock_threshold || 5;
+    return {
+      total_revenue: round2(revenue),
+      total_transactions: transactions,
+      total_items: itemsSold,
+      avg_bill: transactions > 0 ? round2(revenue / transactions) : 0,
+      gross_profit: round2(revenue - cost),
+      payment_breakdown: Object.fromEntries(Object.entries(payments).map(([k, v]) => [k, round2(v)])),
+      repayments_total: round2(repaymentsTotal),
+      cash_in_drawer: round2((payments.Cash || 0) + repaymentsCash),
+      top_products: Object.values(top)
+        .sort((a, b) => b.revenue - a.revenue)
+        .slice(0, 10)
+        .map((p) => ({ ...p, revenue: round2(p.revenue) })),
+      series: { labels, data: series.map(round2), unit: hourly ? 'hour' : 'day' },
+      low_stock_count: products.filter((p) => p.stock > 0 && p.stock <= threshold(p)).length,
+      out_of_stock_count: products.filter((p) => p.stock <= 0).length,
+      credit_outstanding: round2(customers.reduce((a, c) => a + (c.credit_balance || 0), 0)),
+      customers_with_debt: customers.filter((c) => (c.credit_balance || 0) > 0).length,
+      period_label: `${localDateKey(start)} → ${localDateKey(new Date(end.getTime() - DAY))}`,
     };
   },
-
-  range: async () => DUMMY_REPORTS['This Week'],
-  topProducts: async () => DUMMY_REPORTS.Today.top_products,
 };

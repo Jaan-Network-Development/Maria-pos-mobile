@@ -1,4 +1,4 @@
-import { Stack, Redirect } from 'expo-router';
+import { Stack } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 import { View, ActivityIndicator } from 'react-native';
 import { Colors } from '../src/theme/colors';
@@ -6,7 +6,7 @@ import { AuthProvider } from '../src/context/AuthContext';
 import { CartProvider } from '../src/context/CartContext';
 
 function RootLayoutNav() {
-  const { user, loading } = useAuth();
+  const { user, setupDone, loading } = useAuth();
 
   if (loading) {
     return (
@@ -18,7 +18,9 @@ function RootLayoutNav() {
 
   return (
     <Stack screenOptions={{ headerShown: false }}>
-      {user ? (
+      {!setupDone ? (
+        <Stack.Screen name="setup" />
+      ) : user ? (
         <Stack.Screen name="(tabs)" />
       ) : (
         <Stack.Screen name="login" />

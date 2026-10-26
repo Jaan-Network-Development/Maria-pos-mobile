@@ -1,11 +1,12 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import * as SecureStore from 'expo-secure-store';
+import { authApi, settingsApi } from '../services/api';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [token, setToken] = useState(null);
+  const [setupDone, setSetupDone] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -14,11 +15,12 @@ export function AuthProvider({ children }) {
 
   const restoreSession = async () => {
     try {
-      const savedToken = await SecureStore.getItemAsync('auth_token');
-      const savedUser = await SecureStore.getItemAsync('auth_user');
-      if (savedToken && savedUser) {
-        setToken(savedToken);
-        setUser(JSON.parse(savedUser));
+      await settingsApi.get(); // also loads the saved currency
+      const done = await authApi.isSetup();
+      setSetupDone(done);
+      if (done) {
+        const savedUser = await SecureStore.getItemAsync('auth_user');
+        if (savedUser) setUser(JSON.parse(savedUser));
       }
     } catch (e) {
       console.log('Session restore error:', e);
@@ -27,22 +29,29 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const login = async (userData, authToken) => {
-    await SecureStore.setItemAsync('auth_token', authToken);
-    await SecureStore.setItemAsync('auth_user', JSON.stringify(userData));
-    setToken(authToken);
-    setUser(userData);
+  const startSession = async (res) => {
+    await SecureStore.setItemAsync('auth_user', JSON.stringify(res.user));
+    setUser(res.user);
+  };
+
+  // Throws when the PIN is wrong
+  const login = async (pin) => {
+    await startSession(await authApi.login(pin));
+  };
+
+  const completeSetup = async ({ name, pin }) => {
+    await authApi.setup({ name, pin });
+    setSetupDone(true);
+    await login(pin);
   };
 
   const logout = async () => {
-    await SecureStore.deleteItemAsync('auth_token');
     await SecureStore.deleteItemAsync('auth_user');
-    setToken(null);
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, setupDone, loading, login, logout, completeSetup }}>
       {children}
     </AuthContext.Provider>
   );

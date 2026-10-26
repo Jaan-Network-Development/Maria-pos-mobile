@@ -1,15 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, SafeAreaView, Alert, Platform,
+  View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
+  ActivityIndicator, Alert, Platform, useWindowDimensions,
 } from 'react-native';
-import { reportsApi } from '../../../src/services/api';
+import { useFocusEffect } from 'expo-router';
+import { reportsApi, settingsApi } from '../../../src/services/api';
+import { printerService } from '../../../src/services/printerService';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
+import { localDateKey, money, getCurrency } from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
-import { LineChart, BarChart } from 'react-native-chart-kit';
-import { Dimensions } from 'react-native';
-
-const screenWidth = Dimensions.get('window').width;
+import Screen from '../../../src/components/Screen';
+import { LineChart } from 'react-native-chart-kit';
 
 const RANGES = ['Today', 'This Week', 'This Month', 'Custom'];
 
@@ -24,29 +25,66 @@ function MetricCard({ emoji, label, value, color = Colors.accent, sub }) {
   );
 }
 
+const rs = (n) => money(n);
+
 export default function ReportsScreen() {
+  const { width } = useWindowDimensions();
+  const todayKey = localDateKey(new Date());
   const [range, setRange] = useState('Today');
+  const [from, setFrom] = useState(todayKey);
+  const [to, setTo] = useState(todayKey);
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
-  const [topProducts, setTopProducts] = useState([]);
+  const [printing, setPrinting] = useState(false);
 
-  const fetchReports = async () => {
+  const fetchReports = useCallback(async () => {
     setLoading(true);
     try {
-      const [daily, top] = await Promise.all([
-        reportsApi.daily(range),
-        reportsApi.topProducts(),
-      ]);
-      setData(daily);
-      setTopProducts(daily.top_products || top.products || top || []);
+      setData(await reportsApi.summary(range, from, to));
     } catch (e) {
-      Alert.alert('Error', 'Could not load reports: ' + e.message);
+      Alert.alert('Report Error', e.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [range, from, to]);
 
-  useEffect(() => { fetchReports(); }, [range]);
+  // Custom dates are applied with the Apply button, not on every keystroke
+  useFocusEffect(
+    useCallback(() => {
+      if (range !== 'Custom') fetchReports();
+      else if (data === null) fetchReports();
+    }, [range]) // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const printSummary = async () => {
+    if (!data) return;
+    setPrinting(true);
+    try {
+      const store = await settingsApi.get();
+      const lines = [
+        store.store_name,
+        `SALES SUMMARY (${range})`,
+        data.period_label,
+        '--------------------------------',
+        `Revenue      : ${rs(data.total_revenue)}`,
+        `Bills        : ${data.total_transactions}`,
+        `Items sold   : ${data.total_items}`,
+        `Gross profit : ${rs(data.gross_profit)}`,
+        '--------------------------------',
+        ...Object.entries(data.payment_breakdown).map(([m, a]) => `${m.padEnd(13)}: ${rs(a)}`),
+        `Repayments   : ${rs(data.repayments_total)}`,
+        '--------------------------------',
+        `CASH IN DRAWER: ${rs(data.cash_in_drawer)}`,
+        '(cash sales + cash repayments)',
+        '', '', '',
+      ];
+      await printerService.print(lines);
+    } catch (e) {
+      Alert.alert('Print Failed', e.message);
+    } finally {
+      setPrinting(false);
+    }
+  };
 
   const chartConfig = {
     backgroundGradientFrom: Colors.primary,
@@ -59,32 +97,53 @@ export default function ReportsScreen() {
     propsForBackgroundLines: { stroke: Colors.border },
   };
 
-  const weekLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const weekData = data?.weekly_sales || [0, 0, 0, 0, 0, 0, 0];
+  const series = data?.series;
+  const hasSales = (data?.total_transactions || 0) > 0;
+  const breakdown = Object.entries(data?.payment_breakdown || {});
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar style="dark" />
+    <Screen>
+      <StatusBar style="light" />
 
       <View style={styles.header}>
         <Text style={styles.headerTitle}>📊 Reports</Text>
-        <TouchableOpacity onPress={fetchReports}>
-          <Text style={{ color: Colors.textOnAccent, fontSize: 18 }}>↻</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: Spacing.lg }}>
+          <TouchableOpacity onPress={printSummary} disabled={printing || !data}>
+            <Text style={{ color: Colors.textOnAccent, fontSize: 18, opacity: printing ? 0.5 : 1 }}>🖨️</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={fetchReports}>
+            <Text style={{ color: Colors.textOnAccent, fontSize: 18 }}>↻</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Range Selector */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.rangeScroll} contentContainerStyle={{ paddingHorizontal: Spacing.md, gap: Spacing.sm }}>
-        {RANGES.map((r) => (
-          <TouchableOpacity
-            key={r}
-            style={[styles.rangeChip, range === r && styles.rangeChipActive]}
-            onPress={() => setRange(r)}
-          >
-            <Text style={[styles.rangeChipText, range === r && styles.rangeChipTextActive]}>{r}</Text>
+      <View style={styles.rangeBar}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rangeContent}>
+          {RANGES.map((r) => (
+            <TouchableOpacity
+              key={r}
+              style={[styles.rangeChip, range === r && styles.rangeChipActive]}
+              onPress={() => { setRange(r); }}
+            >
+              <Text style={[styles.rangeChipText, range === r && styles.rangeChipTextActive]}>{r}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+
+      {range === 'Custom' && (
+        <View style={styles.customRow}>
+          <TextInput style={styles.dateInput} value={from} onChangeText={setFrom}
+            placeholder="From YYYY-MM-DD" placeholderTextColor={Colors.textDisabled} maxLength={10} />
+          <Text style={{ color: Colors.textSecondary }}>→</Text>
+          <TextInput style={styles.dateInput} value={to} onChangeText={setTo}
+            placeholder="To YYYY-MM-DD" placeholderTextColor={Colors.textDisabled} maxLength={10} />
+          <TouchableOpacity style={styles.applyBtn} onPress={fetchReports}>
+            <Text style={styles.applyBtnText}>Apply</Text>
           </TouchableOpacity>
-        ))}
-      </ScrollView>
+        </View>
+      )}
 
       {loading ? (
         <View style={styles.loadingBox}>
@@ -93,70 +152,87 @@ export default function ReportsScreen() {
         </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+          <Text style={styles.periodText}>{data?.period_label}</Text>
 
           {/* Metric Cards */}
           <View style={styles.metricsGrid}>
-            <MetricCard
-              emoji="💰" label="Revenue" color={Colors.accent}
-              value={`Rs. ${(data?.total_revenue || 0).toFixed(2)}`}
-            />
-            <MetricCard
-              emoji="🧾" label="Transactions" color={Colors.info}
-              value={String(data?.total_transactions || 0)}
-            />
-            <MetricCard
-              emoji="📦" label="Items Sold" color={Colors.success}
-              value={String(data?.total_items || 0)}
-            />
-            <MetricCard
-              emoji="💵" label="Avg. Bill" color={Colors.warning}
-              value={`Rs. ${(data?.avg_bill || 0).toFixed(2)}`}
-            />
+            <MetricCard emoji="💰" label="Revenue" color={Colors.accent} value={rs(data?.total_revenue)} />
+            <MetricCard emoji="🧾" label="Bills" color={Colors.info} value={String(data?.total_transactions || 0)} />
+            <MetricCard emoji="📦" label="Items Sold" color={Colors.success} value={String(data?.total_items || 0)} />
+            <MetricCard emoji="💵" label="Avg. Bill" color={Colors.warning} value={rs(data?.avg_bill)} />
+            <MetricCard emoji="📈" label="Gross Profit" color={Colors.success} value={rs(data?.gross_profit)} />
+            <MetricCard emoji="🏧" label="Cash in Drawer" color={Colors.info} value={rs(data?.cash_in_drawer)}
+              sub="cash sales + cash repayments" />
           </View>
 
-          {/* Weekly Chart */}
-          <View style={styles.chartCard}>
-            <Text style={styles.chartTitle}>📈 Weekly Sales (Rs.)</Text>
-            <LineChart
-              data={{
-                labels: weekLabels,
-                datasets: [{ data: weekData.length === 7 ? weekData : [0, 0, 0, 0, 0, 0, 0] }],
-              }}
-              width={screenWidth - Spacing.md * 2 - Spacing.xl * 2}
-              height={180}
-              chartConfig={chartConfig}
-              bezier
-              style={styles.chart}
-              withDots
-              withShadow={false}
-              fromZero
-            />
-          </View>
-
-          {/* Payment Breakdown */}
-          {data?.payment_breakdown && (
+          {!hasSales && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>💳 Payment Methods</Text>
-              {Object.entries(data.payment_breakdown).map(([method, amount]) => {
-                const pct = data.total_revenue > 0 ? (amount / data.total_revenue) * 100 : 0;
-                return (
-                  <View key={method} style={styles.payRow}>
-                    <Text style={styles.payMethod}>{method}</Text>
-                    <View style={styles.payBar}>
-                      <View style={[styles.payBarFill, { width: `${pct}%` }]} />
-                    </View>
-                    <Text style={styles.payAmount}>Rs. {parseFloat(amount).toFixed(2)}</Text>
-                  </View>
-                );
-              })}
+              <Text style={{ color: Colors.textSecondary, textAlign: 'center' }}>
+                No sales in this period yet.
+              </Text>
             </View>
           )}
 
+          {/* Sales Chart */}
+          {hasSales && series && (
+            <View style={styles.chartCard}>
+              <Text style={styles.chartTitle}>
+                📈 Sales by {series.unit === 'hour' ? 'Hour' : 'Day'} ({getCurrency()})
+              </Text>
+              <LineChart
+                data={{ labels: series.labels, datasets: [{ data: series.data.length ? series.data : [0] }] }}
+                width={width - Spacing.md * 2 - Spacing.lg * 2}
+                height={180}
+                chartConfig={chartConfig}
+                bezier
+                style={styles.chart}
+                withDots={series.data.length <= 31}
+                withShadow={false}
+                fromZero
+              />
+            </View>
+          )}
+
+          {/* Payment Breakdown */}
+          {breakdown.length > 0 && (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>💳 Payment Methods</Text>
+              {breakdown.map(([method, amount]) => {
+                const pct = data.total_revenue > 0 ? (amount / data.total_revenue) * 100 : 0;
+                return (
+                  <View key={method} style={styles.payRow}>
+                    <Text style={styles.payMethod} numberOfLines={1}>{method}</Text>
+                    <View style={styles.payBar}>
+                      <View style={[styles.payBarFill, { width: `${pct}%` }]} />
+                    </View>
+                    <Text style={styles.payAmount}>{rs(amount)}</Text>
+                  </View>
+                );
+              })}
+              {data.repayments_total > 0 && (
+                <Text style={styles.noteText}>+ {rs(data.repayments_total)} received as credit repayments</Text>
+              )}
+            </View>
+          )}
+
+          {/* Stock & Credit snapshot (current, not period-based) */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>🗂️ Right Now</Text>
+            <View style={styles.snapRow}><Text style={styles.snapLabel}>Low stock items</Text>
+              <Text style={[styles.snapVal, data?.low_stock_count > 0 && { color: Colors.warning }]}>{data?.low_stock_count || 0}</Text></View>
+            <View style={styles.snapRow}><Text style={styles.snapLabel}>Out of stock items</Text>
+              <Text style={[styles.snapVal, data?.out_of_stock_count > 0 && { color: Colors.danger }]}>{data?.out_of_stock_count || 0}</Text></View>
+            <View style={styles.snapRow}><Text style={styles.snapLabel}>Credit owed to you</Text>
+              <Text style={styles.snapVal}>{rs(data?.credit_outstanding)}</Text></View>
+            <View style={[styles.snapRow, { borderBottomWidth: 0 }]}><Text style={styles.snapLabel}>Customers with debt</Text>
+              <Text style={styles.snapVal}>{data?.customers_with_debt || 0}</Text></View>
+          </View>
+
           {/* Top Products */}
-          {topProducts.length > 0 && (
+          {(data?.top_products || []).length > 0 && (
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>🏆 Top Products</Text>
-              {topProducts.slice(0, 10).map((p, idx) => (
+              {data.top_products.map((p, idx) => (
                 <View key={p.id || idx} style={styles.topRow}>
                   <View style={[styles.rankBadge, idx < 3 && styles.rankBadgeTop]}>
                     <Text style={[styles.rankText, idx < 3 && styles.rankTextTop]}>#{idx + 1}</Text>
@@ -165,15 +241,14 @@ export default function ReportsScreen() {
                     <Text style={styles.topProductName}>{p.name}</Text>
                     <Text style={styles.topProductSub}>{p.qty_sold || 0} sold</Text>
                   </View>
-                  <Text style={styles.topProductRevenue}>Rs. {parseFloat(p.revenue || 0).toFixed(2)}</Text>
+                  <Text style={styles.topProductRevenue}>{rs(p.revenue)}</Text>
                 </View>
               ))}
             </View>
           )}
-
         </ScrollView>
       )}
-    </SafeAreaView>
+    </Screen>
   );
 }
 
@@ -187,7 +262,27 @@ const styles = StyleSheet.create({
     elevation: 4, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.15, shadowRadius: 4,
   },
   headerTitle: { fontSize: FontSizes.lg, fontWeight: '700', color: Colors.textOnAccent },
-  rangeScroll: { marginVertical: Spacing.sm, maxHeight: 44 },
+  rangeBar: { height: 52, justifyContent: 'center' },
+  rangeContent: { paddingHorizontal: Spacing.md, gap: Spacing.sm, alignItems: 'center' },
+  customRow: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    paddingHorizontal: Spacing.md, paddingBottom: Spacing.sm,
+  },
+  dateInput: {
+    flex: 1, backgroundColor: Colors.primary, borderWidth: 1, borderColor: Colors.inputBorder,
+    borderRadius: Radius.md, paddingHorizontal: Spacing.sm,
+    paddingVertical: Platform.OS === 'ios' ? 10 : 8, fontSize: FontSizes.sm, color: Colors.textPrimary,
+  },
+  applyBtn: { backgroundColor: Colors.accent, borderRadius: Radius.md, paddingHorizontal: Spacing.md, paddingVertical: 10 },
+  applyBtnText: { color: Colors.textOnAccent, fontWeight: '700', fontSize: FontSizes.sm },
+  periodText: { textAlign: 'center', color: Colors.textSecondary, fontSize: FontSizes.xs, marginBottom: Spacing.sm },
+  noteText: { color: Colors.textSecondary, fontSize: FontSizes.xs, marginTop: Spacing.xs },
+  snapRow: {
+    flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 9,
+    borderBottomWidth: 1, borderBottomColor: Colors.border,
+  },
+  snapLabel: { fontSize: FontSizes.sm, color: Colors.textSecondary },
+  snapVal: { fontSize: FontSizes.sm, fontWeight: '800', color: Colors.textPrimary },
   rangeChip: {
     borderWidth: 1.5, borderColor: Colors.border,
     borderRadius: Radius.full, paddingHorizontal: Spacing.md, paddingVertical: 6,
@@ -229,7 +324,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary, marginBottom: Spacing.md },
 
   payRow: { flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.sm, gap: Spacing.sm },
-  payMethod: { width: 60, fontSize: FontSizes.sm, fontWeight: '600', color: Colors.textSecondary },
+  payMethod: { width: 84, fontSize: FontSizes.sm, fontWeight: '600', color: Colors.textSecondary },
   payBar: { flex: 1, height: 8, backgroundColor: Colors.secondary, borderRadius: Radius.full, overflow: 'hidden' },
   payBarFill: { height: '100%', backgroundColor: Colors.accent, borderRadius: Radius.full },
   payAmount: { fontSize: FontSizes.sm, fontWeight: '700', color: Colors.textPrimary, minWidth: 80, textAlign: 'right' },
