@@ -11,13 +11,14 @@ import { localDateKey, money, getCurrency } from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
 import { LineChart } from 'react-native-chart-kit';
+import Icon from '../../../src/components/Icon';
 
 const RANGES = ['Today', 'This Week', 'This Month', 'Custom'];
 
-function MetricCard({ emoji, label, value, color = Colors.accent, sub }) {
+function MetricCard({ icon, label, value, color = Colors.accent, sub }) {
   return (
     <View style={styles.metricCard}>
-      <Text style={styles.metricEmoji}>{emoji}</Text>
+      <Icon name={icon} size={24} color={color} style={styles.metricIcon} />
       <Text style={[styles.metricValue, { color }]}>{value}</Text>
       <Text style={styles.metricLabel}>{label}</Text>
       {sub && <Text style={styles.metricSub}>{sub}</Text>}
@@ -106,13 +107,13 @@ export default function ReportsScreen() {
       <StatusBar style="light" />
 
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>📊 Reports</Text>
+        <Text style={styles.headerTitle}><Icon name="bar-chart-outline" size={18} color={Colors.textOnAccent} /> Reports</Text>
         <View style={{ flexDirection: 'row', gap: Spacing.lg }}>
           <TouchableOpacity onPress={printSummary} disabled={printing || !data}>
-            <Text style={{ color: Colors.textOnAccent, fontSize: 18, opacity: printing ? 0.5 : 1 }}>🖨️</Text>
+            <Icon name="print-outline" size={22} color={Colors.textOnAccent} style={{ opacity: printing ? 0.5 : 1 }} />
           </TouchableOpacity>
           <TouchableOpacity onPress={fetchReports}>
-            <Text style={{ color: Colors.textOnAccent, fontSize: 18 }}>↻</Text>
+            <Icon name="refresh-outline" size={22} color={Colors.textOnAccent} />
           </TouchableOpacity>
         </View>
       </View>
@@ -136,7 +137,7 @@ export default function ReportsScreen() {
         <View style={styles.customRow}>
           <TextInput style={styles.dateInput} value={from} onChangeText={setFrom}
             placeholder="From YYYY-MM-DD" placeholderTextColor={Colors.textDisabled} maxLength={10} />
-          <Text style={{ color: Colors.textSecondary }}>→</Text>
+          <Icon name="arrow-forward-outline" size={14} color={Colors.textSecondary} />
           <TextInput style={styles.dateInput} value={to} onChangeText={setTo}
             placeholder="To YYYY-MM-DD" placeholderTextColor={Colors.textDisabled} maxLength={10} />
           <TouchableOpacity style={styles.applyBtn} onPress={fetchReports}>
@@ -156,12 +157,12 @@ export default function ReportsScreen() {
 
           {/* Metric Cards */}
           <View style={styles.metricsGrid}>
-            <MetricCard emoji="💰" label="Revenue" color={Colors.accent} value={rs(data?.total_revenue)} />
-            <MetricCard emoji="🧾" label="Bills" color={Colors.info} value={String(data?.total_transactions || 0)} />
-            <MetricCard emoji="📦" label="Items Sold" color={Colors.success} value={String(data?.total_items || 0)} />
-            <MetricCard emoji="💵" label="Avg. Bill" color={Colors.warning} value={rs(data?.avg_bill)} />
-            <MetricCard emoji="📈" label="Gross Profit" color={Colors.success} value={rs(data?.gross_profit)} />
-            <MetricCard emoji="🏧" label="Cash in Drawer" color={Colors.info} value={rs(data?.cash_in_drawer)}
+            <MetricCard icon="cash-outline" label="Revenue" color={Colors.accent} value={rs(data?.total_revenue)} />
+            <MetricCard icon="receipt-outline" label="Bills" color={Colors.info} value={String(data?.total_transactions || 0)} />
+            <MetricCard icon="cube-outline" label="Items Sold" color={Colors.success} value={String(data?.total_items || 0)} />
+            <MetricCard icon="wallet-outline" label="Avg. Bill" color={Colors.warning} value={rs(data?.avg_bill)} />
+            <MetricCard icon="trending-up-outline" label="Gross Profit" color={Colors.success} value={rs(data?.gross_profit)} />
+            <MetricCard icon="card-outline" label="Cash in Drawer" color={Colors.info} value={rs(data?.cash_in_drawer)}
               sub="cash sales + cash repayments" />
           </View>
 
@@ -177,7 +178,7 @@ export default function ReportsScreen() {
           {hasSales && series && (
             <View style={styles.chartCard}>
               <Text style={styles.chartTitle}>
-                📈 Sales by {series.unit === 'hour' ? 'Hour' : 'Day'} ({getCurrency()})
+                <Icon name="trending-up-outline" size={14} color={Colors.textPrimary} /> Sales by {series.unit === 'hour' ? 'Hour' : 'Day'} ({getCurrency()})
               </Text>
               <LineChart
                 data={{ labels: series.labels, datasets: [{ data: series.data.length ? series.data : [0] }] }}
@@ -196,7 +197,7 @@ export default function ReportsScreen() {
           {/* Payment Breakdown */}
           {breakdown.length > 0 && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>💳 Payment Methods</Text>
+              <Text style={styles.sectionTitle}><Icon name="card-outline" size={16} color={Colors.textPrimary} /> Payment Methods</Text>
               {breakdown.map(([method, amount]) => {
                 const pct = data.total_revenue > 0 ? (amount / data.total_revenue) * 100 : 0;
                 return (
@@ -217,7 +218,7 @@ export default function ReportsScreen() {
 
           {/* Stock & Credit snapshot (current, not period-based) */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>🗂️ Right Now</Text>
+            <Text style={styles.sectionTitle}><Icon name="albums-outline" size={16} color={Colors.textPrimary} /> Right Now</Text>
             <View style={styles.snapRow}><Text style={styles.snapLabel}>Low stock items</Text>
               <Text style={[styles.snapVal, data?.low_stock_count > 0 && { color: Colors.warning }]}>{data?.low_stock_count || 0}</Text></View>
             <View style={styles.snapRow}><Text style={styles.snapLabel}>Out of stock items</Text>
@@ -231,7 +232,7 @@ export default function ReportsScreen() {
           {/* Top Products */}
           {(data?.top_products || []).length > 0 && (
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>🏆 Top Products</Text>
+              <Text style={styles.sectionTitle}><Icon name="trophy-outline" size={16} color={Colors.textPrimary} /> Top Products</Text>
               {data.top_products.map((p, idx) => (
                 <View key={p.id || idx} style={styles.topRow}>
                   <View style={[styles.rankBadge, idx < 3 && styles.rankBadgeTop]}>
@@ -302,7 +303,7 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: Colors.border,
     elevation: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 2,
   },
-  metricEmoji: { fontSize: 22, marginBottom: 4 },
+  metricIcon: { marginBottom: 4 },
   metricValue: { fontSize: FontSizes.xl, fontWeight: '900', textAlign: 'center' },
   metricLabel: { fontSize: FontSizes.xs, color: Colors.textSecondary, fontWeight: '500', marginTop: 2 },
   metricSub: { fontSize: 10, color: Colors.textDisabled, marginTop: 2 },

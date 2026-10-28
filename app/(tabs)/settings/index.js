@@ -10,13 +10,14 @@ import { printerService } from '../../../src/services/printerService';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
+import Icon from '../../../src/components/Icon';
 
 const CURRENCY_PRESETS = ['Rs.', 'LKR', '$', '€', '£', '₹'];
 
-function SettingSection({ title, children }) {
+function SettingSection({ title, icon, children }) {
   return (
     <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
+      <Text style={styles.sectionTitle}>{icon ? <Icon name={icon} size={14} color={Colors.textSecondary} /> : null}{icon ? ' ' : ''}{title}</Text>
       {children}
     </View>
   );
@@ -74,7 +75,7 @@ export default function SettingsScreen() {
         footer: store.footer.trim(),
         currency: store.currency.trim() || 'Rs.',
       });
-      Alert.alert('✅ Saved', 'Store details saved. Open each tab to see the new currency.');
+      Alert.alert('Saved', 'Store details saved. Open each tab to see the new currency.');
     } catch (e) {
       Alert.alert('Could Not Save', e.message);
     } finally {
@@ -112,7 +113,7 @@ export default function SettingsScreen() {
         'If you can read this, printing works.',
         '', '', '',
       ]);
-      if (sent) Alert.alert('✅ Test Print', 'Test page sent to the printer.');
+      if (sent) Alert.alert('Test Print', 'Test page sent to the printer.');
     } catch (e) {
       Alert.alert('Print Failed', e.message);
     } finally {
@@ -124,7 +125,7 @@ export default function SettingsScreen() {
     try {
       await authApi.changePin(oldPin, newPin);
       setPinOpen(false); setOldPin(''); setNewPin('');
-      Alert.alert('✅ PIN Changed', 'Use your new PIN next time you sign in.');
+      Alert.alert('PIN Changed', 'Use your new PIN next time you sign in.');
     } catch (e) {
       Alert.alert('Could Not Change PIN', e.message);
     }
@@ -192,7 +193,7 @@ export default function SettingsScreen() {
       <StatusBar style="light" />
 
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>⚙️ Settings</Text>
+        <Text style={styles.headerTitle}><Icon name="settings-outline" size={18} color={Colors.textOnAccent} /> Settings</Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -211,7 +212,7 @@ export default function SettingsScreen() {
         </View>
 
         {/* Store details */}
-        <SettingSection title="🏪 Store Details & Currency">
+        <SettingSection icon="storefront-outline" title="Store Details & Currency">
           <View style={styles.printerForm}>
             {field('Store Name', 'store_name', { placeholder: 'e.g. Maria Super' })}
             {field('Address', 'address', { placeholder: 'Optional' })}
@@ -247,7 +248,7 @@ export default function SettingsScreen() {
         </SettingSection>
 
         {/* Printer */}
-        <SettingSection title="🖨️ Receipt Printing">
+        <SettingSection icon="print-outline" title="Receipt Printing">
           <View style={styles.settingRow}>
             <View style={{ flex: 1, paddingRight: Spacing.md }}>
               <Text style={styles.settingLabel}>Print after every sale</Text>
@@ -287,13 +288,13 @@ export default function SettingsScreen() {
               onPress={testPrint}
               disabled={testPrinting}
             >
-              {testPrinting ? <ActivityIndicator color={Colors.accent} /> : <Text style={styles.testBtnText}>🖨️ Send Test Print</Text>}
+              {testPrinting ? <ActivityIndicator color={Colors.accent} /> : <Text style={styles.testBtnText}><Icon name="print-outline" size={16} color={Colors.accent} /> Send Test Print</Text>}
             </TouchableOpacity>
           </View>
         </SettingSection>
 
         {/* Security */}
-        <SettingSection title="🔒 Security">
+        <SettingSection icon="lock-closed-outline" title="Security">
           <SettingRow label="Change PIN" onPress={() => setPinOpen(!pinOpen)} />
           {pinOpen && (
             <View style={styles.printerForm}>
@@ -307,7 +308,7 @@ export default function SettingsScreen() {
         </SettingSection>
 
         {/* Data */}
-        <SettingSection title="🗄️ Data">
+        <SettingSection icon="server-outline" title="Data">
           <Text style={[styles.hint, { margin: Spacing.md }]}>
             All data lives only on this device. Erasing it cannot be undone.
           </Text>
@@ -323,7 +324,7 @@ export default function SettingsScreen() {
         </SettingSection>
 
         {/* About */}
-        <SettingSection title="ℹ️ About">
+        <SettingSection icon="information-circle-outline" title="About">
           <View style={styles.aboutRow}>
             <Text style={styles.aboutLabel}>App</Text>
             <Text style={styles.aboutValue}>MariaPOS Mobile</Text>
@@ -340,7 +341,7 @@ export default function SettingsScreen() {
 
         {/* Logout */}
         <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.85}>
-          <Text style={styles.logoutBtnText}>🚪 Logout</Text>
+          <Text style={styles.logoutBtnText}><Icon name="log-out-outline" size={18} color={Colors.danger} /> Logout</Text>
         </TouchableOpacity>
 
       </ScrollView>

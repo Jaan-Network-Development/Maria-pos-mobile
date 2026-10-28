@@ -7,6 +7,7 @@ import {
   INITIAL_CUSTOMERS,
   INITIAL_SALES,
   INITIAL_CREDIT_BILLS,
+  INITIAL_REPAYMENTS,
 } from './dummyData';
 import { lineNet, localDateKey, parseDateKey, money, setCurrency } from '../utils/format';
 
@@ -122,6 +123,7 @@ export const dataApi = {
       [KEYS.customers, INITIAL_CUSTOMERS],
       [KEYS.sales, INITIAL_SALES],
       [KEYS.creditBills, INITIAL_CREDIT_BILLS],
+      [KEYS.repayments, INITIAL_REPAYMENTS],
     ]);
   },
 
@@ -687,7 +689,7 @@ export const reportsApi = {
       out_of_stock_count: products.filter((p) => p.stock <= 0).length,
       credit_outstanding: round2(customers.reduce((a, c) => a + (c.credit_balance || 0), 0)),
       customers_with_debt: customers.filter((c) => (c.credit_balance || 0) > 0).length,
-      period_label: `${localDateKey(start)} → ${localDateKey(new Date(end.getTime() - DAY))}`,
+      period_label: `${localDateKey(start)} to ${localDateKey(new Date(end.getTime() - DAY))}`,
     };
   },
 };

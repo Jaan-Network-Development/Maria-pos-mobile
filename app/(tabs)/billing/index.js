@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
   StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform, useWindowDimensions,
+  Keyboard, TouchableWithoutFeedback,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCart } from '../../../src/context/CartContext';
@@ -15,6 +16,7 @@ import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Screen from '../../../src/components/Screen';
+import Icon from '../../../src/components/Icon';
 
 // ─── Product Card ────────────────────────────────────────────
 function ProductCard({ item, onPress }) {
@@ -50,16 +52,16 @@ function CartItemRow({ item, onQtyChange, onRemove }) {
       </View>
       <View style={styles.qtyControls}>
         <TouchableOpacity style={styles.qtyBtn} onPress={() => onQtyChange(item.id, item.qty - 1)}>
-          <Text style={styles.qtyBtnText}>−</Text>
+          <Text style={styles.qtyBtnText}><Icon name="remove" size={16} color={Colors.textPrimary} /></Text>
         </TouchableOpacity>
         <Text style={styles.qtyText}>{item.qty}</Text>
         <TouchableOpacity style={styles.qtyBtn} onPress={() => onQtyChange(item.id, item.qty + 1)}>
-          <Text style={styles.qtyBtnText}>+</Text>
+          <Text style={styles.qtyBtnText}><Icon name="add" size={16} color={Colors.textPrimary} /></Text>
         </TouchableOpacity>
       </View>
       <Text style={styles.cartLineTotal}>{money(net, 2)}</Text>
       <TouchableOpacity onPress={() => onRemove(item.id)} style={styles.removeBtn}>
-        <Text style={{ color: Colors.danger, fontSize: 16 }}>✕</Text>
+        <Icon name="close" size={18} color={Colors.danger} />
       </TouchableOpacity>
     </View>
   );
@@ -99,6 +101,19 @@ export default function BillingScreen() {
   // Barcode scanner
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanHint, setScanHint] = useState('');
+
+  // iOS cannot present a modal until the previous one has finished dismissing. Modal.onDismiss
+  // (iOS only) runs the queued action; the timer is a fallback for Android or a missed callback.
+  const pendingRef = useRef(null);
+  const runPending = () => {
+    const fn = pendingRef.current;
+    pendingRef.current = null;
+    if (fn) fn();
+  };
+  const afterModalsClose = (fn) => {
+    pendingRef.current = fn;
+    setTimeout(runPending, Platform.OS === 'ios' ? 1500 : 150);
+  };
 
   const fetchProducts = useCallback(async (q = '') => {
     setLoading(true);
@@ -155,6 +170,13 @@ export default function BillingScreen() {
     try {
       const list = await customersApi.list(customerSearch);
       setCustomerList(list || []);
+      // iOS cannot present this modal while the cart or payment modal is still on screen
+      if (cartVisible || paymentModal) {
+        afterModalsClose(() => setCustomerModal(true));
+        setCartVisible(false);
+        setPaymentModal(false);
+        return;
+      }
       setCustomerModal(true);
     } catch (e) {
       Alert.alert('Error', 'Could not load customers');
@@ -183,7 +205,7 @@ export default function BillingScreen() {
     setParkedCarts(newParked);
     clearCart();
     setSelectedCustomer(DEFAULT_CUSTOMER);
-    Alert.alert('⏸️ Cart Parked', 'You can resume this bill from the top "Parked" button.');
+    Alert.alert('Cart Parked', 'You can resume this bill from the top "Parked" button.');
   };
 
   // Resume parked cart (re-checked against current stock and prices)
@@ -216,6 +238,12 @@ export default function BillingScreen() {
   const handleCheckout = async () => {
     if (items.length === 0) {
       Alert.alert('Empty Cart', 'Add items before checking out.');
+      return;
+    }
+    // On phones the cart itself is a modal; iOS cannot present a second modal until it has dismissed
+    if (cartVisible) {
+      setCartVisible(false);
+      afterModalsClose(() => setPaymentModal(true));
       return;
     }
     setPaymentModal(true);
@@ -300,7 +328,7 @@ export default function BillingScreen() {
       if (auto_print) await tryPrint();
 
       Alert.alert(
-        '✅ Sale Complete',
+        'Sale Complete',
         `Receipt: ${receiptNo}
 Customer: ${selectedCustomer.name}
 Payment: ${paymentMethod}` +
@@ -328,7 +356,7 @@ Change: ${money(change, 2)}` : ''),
         <View style={{ flex: 1 }}>
           <Text style={styles.customerSelectLabel}>CUSTOMER</Text>
           <Text style={styles.customerSelectName} numberOfLines={1}>
-            👤 {selectedCustomer.name}
+            <Icon name="person-outline" size={14} color={Colors.textSecondary} /> {selectedCustomer.name}
           </Text>
           {selectedCustomer.id && (
             <Text style={styles.customerSelectDebt}>
@@ -342,10 +370,10 @@ Change: ${money(change, 2)}` : ''),
       </View>
 
       <View style={styles.cartHeader}>
-        <Text style={styles.cartTitle}>🛒 Cart ({itemCount})</Text>
+        <Text style={styles.cartTitle}><Icon name="cart-outline" size={16} color={Colors.textPrimary} /> Cart ({itemCount})</Text>
         <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
           <TouchableOpacity onPress={handleParkCart}>
-            <Text style={{ color: Colors.warning, fontSize: FontSizes.xs, fontWeight: '700' }}>⏸️ Park</Text>
+            <Text style={{ color: Colors.warning, fontSize: FontSizes.xs, fontWeight: '700' }}><Icon name="pause-circle-outline" size={14} color={Colors.warning} /> Park</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={clearCart}>
             <Text style={{ color: Colors.danger, fontSize: FontSizes.xs, fontWeight: '700' }}>Clear</Text>
@@ -355,7 +383,7 @@ Change: ${money(change, 2)}` : ''),
 
       {items.length === 0 ? (
         <View style={styles.emptyCart}>
-          <Text style={{ fontSize: 40 }}>🛒</Text>
+          <Icon name="cart-outline" size={44} color={Colors.textDisabled} />
           <Text style={{ color: Colors.textDisabled, marginTop: Spacing.sm }}>Cart is empty</Text>
         </View>
       ) : (
@@ -376,7 +404,8 @@ Change: ${money(change, 2)}` : ''),
         <Text style={styles.discountLabel}>Bill Discount %</Text>
         <TextInput
           style={styles.discountInput}
-          keyboardType="numeric"
+          keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric'}
+          returnKeyType="done"
           value={String(discount)}
           onChangeText={(v) => setDiscount(Math.min(100, Math.max(0, parseFloat(v) || 0)))}
           placeholder="0"
@@ -407,7 +436,7 @@ Change: ${money(change, 2)}` : ''),
         disabled={items.length === 0}
         activeOpacity={0.85}
       >
-        <Text style={styles.checkoutBtnText}>Checkout →</Text>
+        <Text style={styles.checkoutBtnText}>Checkout <Icon name="arrow-forward" size={16} color={Colors.textOnAccent} /></Text>
       </TouchableOpacity>
     </View>
   );
@@ -418,18 +447,18 @@ Change: ${money(change, 2)}` : ''),
 
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>🧾 POS Billing</Text>
+        <Text style={styles.headerTitle}><Icon name="receipt-outline" size={18} color={Colors.textOnAccent} /> POS Billing</Text>
         <View style={{ flexDirection: 'row', gap: Spacing.xs, alignItems: 'center' }}>
           {parkedCarts.length > 0 && (
             <TouchableOpacity style={styles.parkedBadge} onPress={() => setParkedModal(true)}>
-              <Text style={styles.parkedBadgeText}>📂 Parked ({parkedCarts.length})</Text>
+              <Text style={styles.parkedBadgeText}><Icon name="folder-open-outline" size={14} color={Colors.textOnAccent} /> Parked ({parkedCarts.length})</Text>
             </TouchableOpacity>
           )}
           <TouchableOpacity
             style={styles.parkedBadge}
             onPress={() => { setScanHint(''); setScannerOpen(true); }}
           >
-            <Text style={styles.parkedBadgeText}>▦ Scan</Text>
+            <Text style={styles.parkedBadgeText}><Icon name="barcode-outline" size={14} color={Colors.textOnAccent} /> Scan</Text>
           </TouchableOpacity>
           {!isTablet && (
             <TouchableOpacity
@@ -447,7 +476,7 @@ Change: ${money(change, 2)}` : ''),
         <View style={[styles.productsPane, isTablet && styles.productsPaneTablet]}>
           <TextInput
             style={styles.searchInput}
-            placeholder="🔍 Search products..."
+            placeholder="Search products..."
             placeholderTextColor={Colors.textDisabled}
             value={search}
             onChangeText={setSearch}
@@ -491,6 +520,7 @@ Change: ${money(change, 2)}` : ''),
           visible={cartVisible}
           animationType="slide"
           presentationStyle="pageSheet"
+          onDismiss={runPending}
           onRequestClose={() => setCartVisible(false)}
         >
           <SafeAreaView style={{ flex: 1, backgroundColor: Colors.primary }}>
@@ -498,7 +528,7 @@ Change: ${money(change, 2)}` : ''),
               style={styles.modalClose}
               onPress={() => setCartVisible(false)}
             >
-              <Text style={{ fontSize: 16, color: Colors.accent, fontWeight: '700' }}>← Back to Products</Text>
+              <Text style={{ fontSize: 16, color: Colors.accent, fontWeight: '700' }}><Icon name="arrow-back" size={16} color={Colors.accent} /> Back to Products</Text>
             </TouchableOpacity>
             {renderCartPanel()}
           </SafeAreaView>
@@ -510,10 +540,13 @@ Change: ${money(change, 2)}` : ''),
         visible={paymentModal}
         animationType="slide"
         presentationStyle="pageSheet"
+        onDismiss={runPending}
         onRequestClose={() => setPaymentModal(false)}
       >
         <SafeAreaView style={styles.payModal}>
-          <Text style={styles.payTitle}>💳 Payment</Text>
+          <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+          <View style={{ flex: 1 }}>
+          <Text style={styles.payTitle}><Icon name="card-outline" size={18} color={Colors.textPrimary} /> Payment</Text>
           <Text style={styles.payTotal}>{money(total, 2)}</Text>
 
           {/* Customer Indicator */}
@@ -531,10 +564,10 @@ Change: ${money(change, 2)}` : ''),
           <Text style={styles.payLabel}>Payment Method</Text>
           <View style={styles.payMethods}>
             {[
-              { key: 'Cash', label: '💵 Cash' },
-              { key: 'Card', label: '💳 Card' },
-              { key: 'Online / QR', label: '📱 QR' },
-              { key: 'Credit', label: '📋 Credit (Khata)' },
+              { key: 'Cash', label: 'Cash', icon: 'cash-outline' },
+              { key: 'Card', label: 'Card', icon: 'card-outline' },
+              { key: 'Online / QR', label: 'QR', icon: 'qr-code-outline' },
+              { key: 'Credit', label: 'Credit (Khata)', icon: 'document-text-outline' },
             ].map((m) => (
               <TouchableOpacity
                 key={m.key}
@@ -542,7 +575,7 @@ Change: ${money(change, 2)}` : ''),
                 onPress={() => setPaymentMethod(m.key)}
               >
                 <Text style={[styles.payMethodText, paymentMethod === m.key && styles.payMethodTextActive]}>
-                  {m.label}
+                  <Icon name={m.icon} size={14} color={paymentMethod === m.key ? Colors.accent : Colors.textSecondary} /> {m.label}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -551,14 +584,19 @@ Change: ${money(change, 2)}` : ''),
           {paymentMethod === 'Cash' && (
             <View style={{ marginTop: Spacing.md }}>
               <Text style={styles.payLabel}>Cash Tendered ({getCurrency()})</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm }}>
               <TextInput
-                style={styles.payInput}
+                style={[styles.payInput, { flex: 1 }]}
                 keyboardType="numeric"
                 value={cashTendered}
                 onChangeText={setCashTendered}
                 placeholder={total.toFixed(2)}
                 autoFocus
               />
+                <TouchableOpacity style={styles.keyboardDoneBtn} onPress={Keyboard.dismiss}>
+                  <Text style={styles.keyboardDoneText}>Done</Text>
+                </TouchableOpacity>
+              </View>
               {parseFloat(cashTendered || 0) >= total && (
                 <Text style={styles.changeText}>
                   Change: {money((parseFloat(cashTendered) - total), 2)}
@@ -569,13 +607,13 @@ Change: ${money(change, 2)}` : ''),
 
           {paymentMethod === 'Credit' && (
             <View style={styles.creditAlertBox}>
-              <Text style={styles.creditAlertTitle}>📋 Credit ("Pay Later") Sale</Text>
+              <Text style={styles.creditAlertTitle}><Icon name="document-text-outline" size={14} color={Colors.textPrimary} /> Credit ("Pay Later") Sale</Text>
               <Text style={styles.creditAlertBody}>
                 The amount of {money(total, 2)} will be added to {selectedCustomer.name}'s credit balance.
               </Text>
               {!selectedCustomer.id && (
                 <TouchableOpacity style={styles.selectCustPromptBtn} onPress={() => { setPaymentModal(false); openCustomerPicker(); }}>
-                  <Text style={styles.selectCustPromptText}>👉 Tap to Select Customer</Text>
+                  <Text style={styles.selectCustPromptText}><Icon name="hand-left-outline" size={14} color={Colors.accent} /> Tap to Select Customer</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -597,10 +635,12 @@ Change: ${money(change, 2)}` : ''),
               {processing ? (
                 <ActivityIndicator color={Colors.textOnAccent} />
               ) : (
-                <Text style={styles.confirmBtnText}>Complete Sale ✓</Text>
+                <Text style={styles.confirmBtnText}>Complete Sale <Icon name="checkmark" size={16} color={Colors.textOnAccent} /></Text>
               )}
             </TouchableOpacity>
           </View>
+          </View>
+          </TouchableWithoutFeedback>
         </SafeAreaView>
       </Modal>
 
@@ -617,7 +657,7 @@ Change: ${money(change, 2)}` : ''),
           <View style={{ padding: Spacing.md }}>
             <TextInput
               style={styles.searchInput}
-              placeholder="🔍 Search name or phone..."
+              placeholder="Search name or phone..."
               value={customerSearch}
               onChangeText={async (v) => {
                 setCustomerSearch(v);
@@ -634,7 +674,7 @@ Change: ${money(change, 2)}` : ''),
               setCustomerModal(false);
             }}
           >
-            <Text style={styles.walkInText}>👤 Walk-in Customer (Default)</Text>
+            <Text style={styles.walkInText}><Icon name="person-outline" size={14} color={Colors.accent} /> Walk-in Customer (Default)</Text>
           </TouchableOpacity>
 
           <FlatList
@@ -651,7 +691,7 @@ Change: ${money(change, 2)}` : ''),
               >
                 <View>
                   <Text style={styles.pickerCustName}>{item.name}</Text>
-                  <Text style={styles.pickerCustPhone}>📞 {item.phone || 'No phone'}</Text>
+                  <Text style={styles.pickerCustPhone}><Icon name="call-outline" size={12} color={Colors.textSecondary} /> {item.phone || 'No phone'}</Text>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
                   <Text style={styles.pickerCustDebt}>Debt: {money(parseFloat(item.credit_balance || 0), 0)}</Text>
@@ -668,9 +708,9 @@ Change: ${money(change, 2)}` : ''),
         <View style={styles.modalOverlay}>
           <View style={styles.parkedCardModal}>
             <View style={styles.pickerHeader}>
-              <Text style={styles.pickerTitle}>📂 Parked Bills</Text>
+              <Text style={styles.pickerTitle}><Icon name="folder-open-outline" size={16} color={Colors.textPrimary} /> Parked Bills</Text>
               <TouchableOpacity onPress={() => setParkedModal(false)}>
-                <Text style={{ fontSize: 18, color: Colors.accent, fontWeight: '700' }}>✕</Text>
+                <Icon name="close" size={22} color={Colors.accent} />
               </TouchableOpacity>
             </View>
 
@@ -892,6 +932,8 @@ const styles = StyleSheet.create({
     fontSize: FontSizes.xl, fontWeight: '700',
     color: Colors.textPrimary,
   },
+  keyboardDoneBtn: { backgroundColor: Colors.accent, borderRadius: Radius.md, paddingHorizontal: Spacing.lg, paddingVertical: 14 },
+  keyboardDoneText: { color: Colors.textOnAccent, fontWeight: '800', fontSize: FontSizes.md },
   changeText: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.success, textAlign: 'center', marginTop: Spacing.xs },
 
   creditAlertBox: {

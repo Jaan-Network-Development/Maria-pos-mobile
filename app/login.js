@@ -9,6 +9,7 @@ import { settingsApi } from '../src/services/api';
 import { authStyles as styles } from '../src/theme/authStyles';
 import { Colors } from '../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
+import Icon from '../src/components/Icon';
 
 export default function LoginScreen() {
   const { login } = useAuth();
@@ -72,7 +73,7 @@ export default function LoginScreen() {
               autoFocus
             />
             <TouchableOpacity style={styles.eyeBtn} onPress={() => setShowPin(!showPin)}>
-              <Text style={styles.eyeText}>{showPin ? '🙈' : '👁️'}</Text>
+              <Icon name={showPin ? 'eye-off-outline' : 'eye-outline'} size={22} color={Colors.textSecondary} />
             </TouchableOpacity>
           </View>
 

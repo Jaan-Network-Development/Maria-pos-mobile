@@ -11,6 +11,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Screen from '../../../src/components/Screen';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
+import Icon from '../../../src/components/Icon';
 
 const DEFAULT_CATEGORIES = ['Beverages', 'Snacks', 'Electronics', 'Clothing', 'Other'];
 
@@ -39,13 +40,13 @@ function ProductRow({ item, onEdit, onDelete, onAdjust }) {
       </View>
       <View style={styles.rowActions}>
         <TouchableOpacity style={styles.editBtn} onPress={() => onAdjust(item)}>
-          <Text style={styles.editBtnText}>📥</Text>
+          <Icon name="download-outline" size={18} color={Colors.textPrimary} />
         </TouchableOpacity>
         <TouchableOpacity style={styles.editBtn} onPress={() => onEdit(item)}>
-          <Text style={styles.editBtnText}>✏️</Text>
+          <Icon name="create-outline" size={18} color={Colors.textPrimary} />
         </TouchableOpacity>
         <TouchableOpacity style={styles.deleteBtn} onPress={() => onDelete(item)}>
-          <Text style={styles.deleteBtnText}>🗑️</Text>
+          <Icon name="trash-outline" size={18} color={Colors.danger} />
         </TouchableOpacity>
       </View>
     </View>
@@ -84,7 +85,7 @@ function StockAdjustModal({ product, onClose, onDone }) {
           <Text style={styles.adjustSub}>{product.name} • now {product.stock}</Text>
 
           <View style={styles.modeRow}>
-            {[['add', '+ Add stock'], ['remove', '− Remove']].map(([k, label]) => (
+            {[['add', 'Add stock'], ['remove', 'Remove']].map(([k, label]) => (
               <TouchableOpacity
                 key={k}
                 style={[styles.catChip, { flex: 1, alignItems: 'center' }, mode === k && styles.catChipActive]}
@@ -117,7 +118,7 @@ function StockAdjustModal({ product, onClose, onDone }) {
               <ScrollView>
                 {history.map((h) => (
                   <Text key={h.id} style={styles.historyLine}>
-                    {new Date(h.at).toLocaleDateString()}  {h.delta > 0 ? '+' : ''}{h.delta} → {h.stock_after}  • {h.reason}
+                    {new Date(h.at).toLocaleDateString()}  {h.delta > 0 ? '+' : ''}{h.delta} to {h.stock_after}  • {h.reason}
                   </Text>
                 ))}
               </ScrollView>
@@ -221,7 +222,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
               placeholderTextColor={Colors.textDisabled}
             />
             <TouchableOpacity style={styles.scanBtn} onPress={() => setScanOpen(true)}>
-              <Text style={styles.scanBtnText}>▦ Scan</Text>
+              <Text style={styles.scanBtnText}><Icon name="barcode-outline" size={16} color={Colors.textOnAccent} /> Scan</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -332,7 +333,7 @@ export default function InventoryScreen() {
       <StatusBar style="light" />
 
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>📦 Inventory</Text>
+        <Text style={styles.headerTitle}><Icon name="cube-outline" size={18} color={Colors.textOnAccent} /> Inventory</Text>
         <TouchableOpacity style={styles.addBtn} onPress={openAdd}>
           <Text style={styles.addBtnText}>+ Add</Text>
         </TouchableOpacity>
@@ -357,7 +358,7 @@ export default function InventoryScreen() {
       {/* Search */}
       <TextInput
         style={styles.search}
-        placeholder="🔍 Search products..."
+        placeholder="Search products..."
         placeholderTextColor={Colors.textDisabled}
         value={search}
         onChangeText={setSearch}

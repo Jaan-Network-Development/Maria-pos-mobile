@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
@@ -10,6 +10,7 @@ import { lineNet, money } from '../../../src/utils/format';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
+import Icon from '../../../src/components/Icon';
 
 const FILTERS = ['All', 'Today', 'Credit', 'Refunded'];
 
@@ -46,11 +47,31 @@ export default function SalesHistoryScreen() {
   // Items still eligible for return on a sale
   const outstanding = (sale, line) => (line.qty || 0) - ((sale.refunded_qty || {})[line.id] || 0);
 
+  // iOS cannot present a modal over another one: hide the detail modal first, show it again after
+  const [detailHidden, setDetailHidden] = useState(false);
+  const pendingRef = useRef(null);
+  const runPending = () => {
+    const fn = pendingRef.current;
+    pendingRef.current = null;
+    if (fn) fn();
+  };
+  const openOver = (open) => {
+    pendingRef.current = open;
+    setDetailHidden(true);
+    setTimeout(runPending, Platform.OS === 'ios' ? 1500 : 150); // fallback if onDismiss never fires
+  };
+  useEffect(() => {
+    if (!refundModalVisible) {
+      const t = setTimeout(() => setDetailHidden(false), Platform.OS === 'ios' ? 500 : 0);
+      return () => clearTimeout(t);
+    }
+  }, [refundModalVisible]);
+
   const openRefund = () => {
     const init = {};
     (selectedSale.items || []).forEach((l) => { init[l.id] = outstanding(selectedSale, l); });
     setRefundQty(init);
-    setRefundModalVisible(true);
+    openOver(() => setRefundModalVisible(true));
   };
 
   const isRefundable = (sale) => sale.status !== 'refunded';
@@ -60,7 +81,7 @@ export default function SalesHistoryScreen() {
     setPrinting(true);
     try {
       const sent = await printerService.printSale(sale, { reprint: true });
-      if (sent) Alert.alert('✅ Sent', 'Receipt sent to printer.');
+      if (sent) Alert.alert('Sent', 'Receipt sent to printer.');
     } catch (e) {
       Alert.alert('Print Error', e.message);
     } finally {
@@ -86,7 +107,7 @@ export default function SalesHistoryScreen() {
       const refundNote = sale.payment_method === 'Credit'
         ? "The amount was taken off the customer's credit balance."
         : `Give the customer ${money(amount, 2)} back.`;
-      Alert.alert('✅ Return Completed', `Items returned to stock. ${refundNote}`);
+      Alert.alert('Return Completed', `Items returned to stock. ${refundNote}`);
       setRefundModalVisible(false);
       setSelectedSale(null);
       fetchSales();
@@ -113,9 +134,9 @@ export default function SalesHistoryScreen() {
 
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>📋 Sales History & Receipts</Text>
+        <Text style={styles.headerTitle}><Icon name="list-outline" size={18} color={Colors.textOnAccent} /> Sales History & Receipts</Text>
         <TouchableOpacity onPress={fetchSales} style={styles.refreshBtn}>
-          <Text style={{ color: Colors.textOnAccent, fontSize: 18 }}>↻</Text>
+          <Icon name="refresh-outline" size={22} color={Colors.textOnAccent} />
         </TouchableOpacity>
       </View>
 
@@ -123,7 +144,7 @@ export default function SalesHistoryScreen() {
       <View style={styles.filterBar}>
         <TextInput
           style={styles.searchInput}
-          placeholder="🔍 Search receipt #, customer..."
+          placeholder="Search receipt #, customer..."
           placeholderTextColor={Colors.textDisabled}
           value={search}
           onChangeText={setSearch}
@@ -151,7 +172,7 @@ export default function SalesHistoryScreen() {
         </View>
       ) : sales.length === 0 ? (
         <View style={styles.centerBox}>
-          <Text style={{ fontSize: 36, marginBottom: Spacing.sm }}>🧾</Text>
+          <Icon name="receipt-outline" size={40} color={Colors.textDisabled} style={{ marginBottom: Spacing.sm }} />
           <Text style={{ fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary }}>
             No Sales Found
           </Text>
@@ -188,7 +209,7 @@ export default function SalesHistoryScreen() {
 
                 <View style={styles.cardBottom}>
                   <Text style={styles.customerName} numberOfLines={1}>
-                    👤 {item.customer_name || 'Walk-in Customer'}
+                    <Icon name="person-outline" size={12} color={Colors.textSecondary} /> {item.customer_name || 'Walk-in Customer'}
                   </Text>
                   <View style={styles.badgeRow}>
                     <View style={[styles.badge, { backgroundColor: payColor + '20', borderColor: payColor }]}>
@@ -213,7 +234,7 @@ export default function SalesHistoryScreen() {
 
       {/* Sale Detail / Receipt Modal */}
       {selectedSale && (
-        <Modal visible transparent animationType="slide">
+        <Modal visible={!detailHidden && !refundModalVisible} onDismiss={runPending} transparent animationType="slide">
           <View style={styles.modalOverlay}>
             <View style={styles.modalCard}>
               <View style={styles.modalHeader}>
@@ -222,7 +243,7 @@ export default function SalesHistoryScreen() {
                   <Text style={styles.modalSub}>{new Date(selectedSale.created_at).toLocaleString()}</Text>
                 </View>
                 <TouchableOpacity onPress={() => setSelectedSale(null)}>
-                  <Text style={{ fontSize: 20, color: Colors.textSecondary }}>✕</Text>
+                  <Icon name="close" size={24} color={Colors.textSecondary} />
                 </TouchableOpacity>
               </View>
 
@@ -279,7 +300,7 @@ export default function SalesHistoryScreen() {
                   onPress={() => handleReprint(selectedSale)}
                   disabled={printing}
                 >
-                  <Text style={styles.reprintBtnText}>🖨️ Re-Print</Text>
+                  <Text style={styles.reprintBtnText}><Icon name="print-outline" size={16} color={Colors.textOnAccent} /> Re-Print</Text>
                 </TouchableOpacity>
 
                 {isRefundable(selectedSale) && (
@@ -287,7 +308,7 @@ export default function SalesHistoryScreen() {
                     style={[styles.actionBtn, styles.refundBtn]}
                     onPress={openRefund}
                   >
-                    <Text style={styles.refundBtnText}>↩️ Return / Void</Text>
+                    <Text style={styles.refundBtnText}><Icon name="return-up-back-outline" size={16} color={Colors.danger} /> Return / Void</Text>
                   </TouchableOpacity>
                 )}
               </View>
@@ -319,7 +340,7 @@ export default function SalesHistoryScreen() {
                             style={styles.stepBtn}
                             onPress={() => setRefundQty((p) => ({ ...p, [l.id]: Math.max(0, q - 1) }))}
                           >
-                            <Text style={styles.stepText}>−</Text>
+                            <Text style={styles.stepText}><Icon name="remove" size={16} color={Colors.textPrimary} /></Text>
                           </TouchableOpacity>
                           <Text style={styles.stepQty}>{q}/{max}</Text>
                           <TouchableOpacity

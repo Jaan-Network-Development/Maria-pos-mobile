@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
@@ -10,6 +10,7 @@ import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { money, getCurrency } from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
+import Icon from '../../../src/components/Icon';
 
 export default function CustomersScreen() {
   const [customers, setCustomers] = useState([]);
@@ -53,6 +54,26 @@ export default function CustomersScreen() {
     }, [fetchCustomers])
   );
 
+  // iOS cannot present a modal over another one: hide the detail modal first, show it again after
+  const [detailHidden, setDetailHidden] = useState(false);
+  const pendingRef = useRef(null);
+  const runPending = () => {
+    const fn = pendingRef.current;
+    pendingRef.current = null;
+    if (fn) fn();
+  };
+  const openOver = (open) => {
+    pendingRef.current = open;
+    setDetailHidden(true);
+    setTimeout(runPending, Platform.OS === 'ios' ? 1500 : 150); // fallback if onDismiss never fires
+  };
+  useEffect(() => {
+    if (!payModalVisible && !addModalVisible) {
+      const t = setTimeout(() => setDetailHidden(false), Platform.OS === 'ios' ? 500 : 0);
+      return () => clearTimeout(t);
+    }
+  }, [payModalVisible, addModalVisible]);
+
   const openAdd = () => {
     setEditingId(null);
     setNewCust(EMPTY_CUSTOMER);
@@ -68,7 +89,7 @@ export default function CustomersScreen() {
       credit_limit: String(c.credit_limit ?? ''),
       notes: c.notes || '',
     });
-    setAddModalVisible(true);
+    openOver(() => setAddModalVisible(true));
   };
 
   const handleDeleteCustomer = (c) => {
@@ -114,7 +135,7 @@ export default function CustomersScreen() {
       } else {
         await customersApi.create(newCust);
       }
-      Alert.alert('✅ Saved', 'Customer saved successfully.');
+      Alert.alert('Saved', 'Customer saved successfully.');
       setAddModalVisible(false);
       setNewCust(EMPTY_CUSTOMER);
       setEditingId(null);
@@ -169,7 +190,7 @@ export default function CustomersScreen() {
         printNote = `\n\nReceipt not printed: ${printErr.message}`;
       }
 
-      Alert.alert('✅ Payment Recorded', `${money(parseFloat(payAmount), 2)} credited to account.${printNote}`);
+      Alert.alert('Payment Recorded', `${money(parseFloat(payAmount), 2)} credited to account.${printNote}`);
       setPayModalVisible(false);
       setPayAmount('');
       setPayNotes('');
@@ -193,7 +214,7 @@ export default function CustomersScreen() {
 
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>👥 Customers & Credit (Khata)</Text>
+        <Text style={styles.headerTitle}><Icon name="people-outline" size={18} color={Colors.textOnAccent} /> Customers & Credit (Khata)</Text>
         <TouchableOpacity
           style={styles.addBtn}
           onPress={openAdd}
@@ -207,7 +228,7 @@ export default function CustomersScreen() {
       <View style={styles.searchBar}>
         <TextInput
           style={styles.searchInput}
-          placeholder="🔍 Search name or phone..."
+          placeholder="Search name or phone..."
           placeholderTextColor={Colors.textDisabled}
           value={search}
           onChangeText={setSearch}
@@ -222,7 +243,7 @@ export default function CustomersScreen() {
         </View>
       ) : customers.length === 0 ? (
         <View style={styles.centerBox}>
-          <Text style={{ fontSize: 36, marginBottom: Spacing.sm }}>👥</Text>
+          <Icon name="people-outline" size={40} color={Colors.textDisabled} style={{ marginBottom: Spacing.sm }} />
           <Text style={{ fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary }}>
             No Customers Found
           </Text>
@@ -248,7 +269,7 @@ export default function CustomersScreen() {
                 <View style={styles.cardHeader}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.custName}>{item.name}</Text>
-                    <Text style={styles.custPhone}>📞 {item.phone || 'No phone'}</Text>
+                    <Text style={styles.custPhone}><Icon name="call-outline" size={12} color={Colors.textSecondary} /> {item.phone || 'No phone'}</Text>
                   </View>
                   <View style={{ alignItems: 'flex-end' }}>
                     <Text style={styles.balanceLabel}>Outstanding Debt</Text>
@@ -282,7 +303,7 @@ export default function CustomersScreen() {
 
       {/* Customer Profile & Credit Ledger Modal */}
       {selectedCustomer && (
-        <Modal visible transparent animationType="slide">
+        <Modal visible={!detailHidden && !payModalVisible && !addModalVisible} onDismiss={runPending} transparent animationType="slide">
           <View style={styles.modalOverlay}>
             <View style={styles.modalCard}>
               <View style={styles.modalHeader}>
@@ -291,7 +312,7 @@ export default function CustomersScreen() {
                   <Text style={styles.modalSub}>{selectedCustomer.phone || 'No phone'}{selectedCustomer.address ? ` • ${selectedCustomer.address}` : ''}</Text>
                 </View>
                 <TouchableOpacity onPress={() => setSelectedCustomer(null)}>
-                  <Text style={{ fontSize: 20, color: Colors.textSecondary }}>✕</Text>
+                  <Icon name="close" size={24} color={Colors.textSecondary} />
                 </TouchableOpacity>
               </View>
 
@@ -308,7 +329,7 @@ export default function CustomersScreen() {
                 </View>
 
                 {/* Unpaid Credit Bills Ledger */}
-                <Text style={styles.sectionHeading}>📖 Credit Ledger (Unpaid Bills)</Text>
+                <Text style={styles.sectionHeading}><Icon name="book-outline" size={16} color={Colors.textPrimary} /> Credit Ledger (Unpaid Bills)</Text>
                 {creditBills.length === 0 ? (
                   <Text style={styles.emptyLedgerText}>No outstanding credit invoices.</Text>
                 ) : (
@@ -338,20 +359,20 @@ export default function CustomersScreen() {
                   disabled={selectedCustomer.credit_balance <= 0}
                   onPress={() => {
                     setPayAmount(String(selectedCustomer.credit_balance || ''));
-                    setPayModalVisible(true);
+                    openOver(() => setPayModalVisible(true));
                   }}
                 >
-                  <Text style={styles.payBtnText}>💵 Record Repayment</Text>
+                  <Text style={styles.payBtnText}><Icon name="cash-outline" size={16} color={Colors.textOnAccent} /> Record Repayment</Text>
                 </TouchableOpacity>
                 <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm }}>
                   <TouchableOpacity style={[styles.btn, styles.cancelBtn]} onPress={() => openEdit(selectedCustomer)}>
-                    <Text style={{ fontWeight: '700', color: Colors.textPrimary }}>✏️ Edit</Text>
+                    <Text style={{ fontWeight: '700', color: Colors.textPrimary }}><Icon name="create-outline" size={16} color={Colors.textPrimary} /> Edit</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.btn, { backgroundColor: Colors.danger + '15', borderWidth: 1, borderColor: Colors.danger }]}
                     onPress={() => handleDeleteCustomer(selectedCustomer)}
                   >
-                    <Text style={{ fontWeight: '700', color: Colors.danger }}>🗑️ Delete</Text>
+                    <Text style={{ fontWeight: '700', color: Colors.danger }}><Icon name="trash-outline" size={16} color={Colors.danger} /> Delete</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -432,7 +453,7 @@ export default function CustomersScreen() {
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>{editingId ? 'Edit Customer' : 'Add New Customer'}</Text>
                 <TouchableOpacity onPress={() => setAddModalVisible(false)}>
-                  <Text style={{ fontSize: 20, color: Colors.textSecondary }}>✕</Text>
+                  <Icon name="close" size={24} color={Colors.textSecondary} />
                 </TouchableOpacity>
               </View>
 

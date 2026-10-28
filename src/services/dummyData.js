@@ -193,7 +193,7 @@ const now = new Date();
 const todayIso = now.toISOString();
 const yesterdayIso = new Date(Date.now() - 86400000).toISOString();
 
-export const INITIAL_SALES = [
+const BASE_SALES = [
   {
     id: 'sale-1001',
     receipt_no: 'REC-001001',
@@ -284,6 +284,84 @@ export const INITIAL_SALES = [
       { id: 'prod-006', name: 'Chicken Kotthu Roti', price: 950.00, qty: 2 },
       { id: 'prod-003', name: 'Coca-Cola 500ml Pet', price: 220.00, qty: 1 },
     ],
+  },
+];
+
+// ~4 weeks of paid sales (cash / card / QR) so the Reports tab has a week, month and chart to show.
+// Seeded so the numbers are the same on every install; dates are relative to today.
+const buildSalesHistory = () => {
+  let seed = 20260;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+  const methods = ['Cash', 'Cash', 'Cash', 'Card', 'Card', 'Online / QR'];
+  const sales = [];
+  let n = 2000;
+
+  for (let daysAgo = 0; daysAgo <= 29; daysAgo++) {
+    const count = daysAgo === 0 ? 3 : 3 + Math.floor(rand() * 5);
+    for (let k = 0; k < count; k++) {
+      const when = new Date();
+      when.setDate(when.getDate() - daysAgo);
+      const maxHour = daysAgo === 0 ? Math.max(8, new Date().getHours()) : 20;
+      when.setHours(8 + Math.floor(rand() * (maxHour - 8 + 1)), Math.floor(rand() * 60), 0, 0);
+
+      const lineCount = 1 + Math.floor(rand() * 4);
+      const chosen = [];
+      while (chosen.length < lineCount) {
+        const prod = pick(INITIAL_PRODUCTS);
+        if (!chosen.find((c) => c.id === prod.id)) chosen.push(prod);
+      }
+      const items = chosen.map((prod) => ({
+        id: prod.id, name: prod.name, price: prod.price, cost: prod.cost, qty: 1 + Math.floor(rand() * 3),
+      }));
+      const subtotal = items.reduce((a, i) => a + i.price * i.qty, 0);
+      const discount = rand() < 0.15 ? Math.round(subtotal * 0.05) : 0;
+      const total = subtotal - discount;
+      const method = pick(methods);
+      n += 1;
+      sales.push({
+        id: `sale-${n}`,
+        receipt_no: `REC-00${n}`,
+        customer_id: null,
+        customer_name: 'Walk-in Customer',
+        cashier: 'Admin',
+        created_at: when.toISOString(),
+        subtotal,
+        discount,
+        total,
+        payment_method: method,
+        change: method === 'Cash' ? Math.ceil(total / 500) * 500 - total : 0,
+        status: 'completed',
+        items,
+      });
+    }
+  }
+
+  // One older sale with a partial return, so refunds show up in the reports
+  const refunded = sales[sales.length - 4];
+  const line = refunded.items[0];
+  const share = refunded.subtotal > 0 ? refunded.total / refunded.subtotal : 1;
+  refunded.refunded_qty = { [line.id]: 1 };
+  refunded.refunded_amount = Math.round(line.price * share * 100) / 100;
+  refunded.refund_reason = 'Customer Return';
+  refunded.status = 'partially_refunded';
+  return sales;
+};
+
+export const INITIAL_SALES = [...BASE_SALES, ...buildSalesHistory()];
+
+// Cash repayments received against credit bills (shown in the Reports "Right Now" and drawer figures)
+export const INITIAL_REPAYMENTS = [
+  {
+    id: 'pay-demo-1', customer_id: 'cust-003', customer_name: 'Priya Jayawardena',
+    amount: 2000.00, method: 'Cash', notes: '', at: new Date(Date.now() - 3 * 86400000).toISOString(),
+  },
+  {
+    id: 'pay-demo-2', customer_id: 'cust-001', customer_name: 'Kamal Perera',
+    amount: 1500.00, method: 'Cash', notes: '', at: new Date().toISOString(),
   },
 ];
 

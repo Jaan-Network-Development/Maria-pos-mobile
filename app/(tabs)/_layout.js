@@ -1,12 +1,14 @@
 import { Tabs } from 'expo-router';
 import { Colors } from '../../src/theme/colors';
-import { Text } from 'react-native';
+import Icon from '../../src/components/Icon';
 
-function TabIcon({ emoji, focused }) {
+function TabIcon({ name, focused }) {
   return (
-    <Text style={{ fontSize: focused ? 20 : 17, opacity: focused ? 1 : 0.6 }}>
-      {emoji}
-    </Text>
+    <Icon
+      name={focused ? name : `${name}-outline`}
+      size={focused ? 24 : 22}
+      color={focused ? Colors.accent : Colors.textDisabled}
+    />
   );
 }
 
@@ -41,42 +43,42 @@ export default function TabsLayout() {
         name="billing/index"
         options={{
           title: 'Billing',
-          tabBarIcon: ({ focused }) => <TabIcon emoji="🧾" focused={focused} />,
+          tabBarIcon: ({ focused }) => <TabIcon name="receipt" focused={focused} />,
         }}
       />
       <Tabs.Screen
         name="sales/index"
         options={{
           title: 'Sales',
-          tabBarIcon: ({ focused }) => <TabIcon emoji="📋" focused={focused} />,
+          tabBarIcon: ({ focused }) => <TabIcon name="list" focused={focused} />,
         }}
       />
       <Tabs.Screen
         name="customers/index"
         options={{
           title: 'Customers',
-          tabBarIcon: ({ focused }) => <TabIcon emoji="👥" focused={focused} />,
+          tabBarIcon: ({ focused }) => <TabIcon name="people" focused={focused} />,
         }}
       />
       <Tabs.Screen
         name="inventory/index"
         options={{
           title: 'Inventory',
-          tabBarIcon: ({ focused }) => <TabIcon emoji="📦" focused={focused} />,
+          tabBarIcon: ({ focused }) => <TabIcon name="cube" focused={focused} />,
         }}
       />
       <Tabs.Screen
         name="reports/index"
         options={{
           title: 'Reports',
-          tabBarIcon: ({ focused }) => <TabIcon emoji="📊" focused={focused} />,
+          tabBarIcon: ({ focused }) => <TabIcon name="bar-chart" focused={focused} />,
         }}
       />
       <Tabs.Screen
         name="settings/index"
         options={{
           title: 'Settings',
-          tabBarIcon: ({ focused }) => <TabIcon emoji="⚙️" focused={focused} />,
+          tabBarIcon: ({ focused }) => <TabIcon name="settings" focused={focused} />,
         }}
       />
     </Tabs>
