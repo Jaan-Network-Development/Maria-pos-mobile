@@ -73,10 +73,6 @@ export default function ReportsScreen() {
         `Gross profit : ${rs(data.gross_profit)}`,
         '--------------------------------',
         ...Object.entries(data.payment_breakdown).map(([m, a]) => `${m.padEnd(13)}: ${rs(a)}`),
-        `Repayments   : ${rs(data.repayments_total)}`,
-        '--------------------------------',
-        `CASH IN DRAWER: ${rs(data.cash_in_drawer)}`,
-        '(cash sales + cash repayments)',
         '', '', '',
       ];
       await printerService.print(lines);
@@ -162,8 +158,6 @@ export default function ReportsScreen() {
             <MetricCard icon="cube-outline" label="Items Sold" color={Colors.success} value={String(data?.total_items || 0)} />
             <MetricCard icon="wallet-outline" label="Avg. Bill" color={Colors.warning} value={rs(data?.avg_bill)} />
             <MetricCard icon="trending-up-outline" label="Gross Profit" color={Colors.success} value={rs(data?.gross_profit)} />
-            <MetricCard icon="card-outline" label="Cash in Drawer" color={Colors.info} value={rs(data?.cash_in_drawer)}
-              sub="cash sales + cash repayments" />
           </View>
 
           {!hasSales && (
@@ -210,23 +204,16 @@ export default function ReportsScreen() {
                   </View>
                 );
               })}
-              {data.repayments_total > 0 && (
-                <Text style={styles.noteText}>+ {rs(data.repayments_total)} received as credit repayments</Text>
-              )}
             </View>
           )}
 
-          {/* Stock & Credit snapshot (current, not period-based) */}
+          {/* Stock snapshot (current, not period-based) */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}><Icon name="albums-outline" size={16} color={Colors.textPrimary} /> Right Now</Text>
             <View style={styles.snapRow}><Text style={styles.snapLabel}>Low stock items</Text>
               <Text style={[styles.snapVal, data?.low_stock_count > 0 && { color: Colors.warning }]}>{data?.low_stock_count || 0}</Text></View>
-            <View style={styles.snapRow}><Text style={styles.snapLabel}>Out of stock items</Text>
+            <View style={[styles.snapRow, { borderBottomWidth: 0 }]}><Text style={styles.snapLabel}>Out of stock items</Text>
               <Text style={[styles.snapVal, data?.out_of_stock_count > 0 && { color: Colors.danger }]}>{data?.out_of_stock_count || 0}</Text></View>
-            <View style={styles.snapRow}><Text style={styles.snapLabel}>Credit owed to you</Text>
-              <Text style={styles.snapVal}>{rs(data?.credit_outstanding)}</Text></View>
-            <View style={[styles.snapRow, { borderBottomWidth: 0 }]}><Text style={styles.snapLabel}>Customers with debt</Text>
-              <Text style={styles.snapVal}>{data?.customers_with_debt || 0}</Text></View>
           </View>
 
           {/* Top Products */}

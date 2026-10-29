@@ -99,8 +99,8 @@ export default function SetupScreen() {
             <>
               <Text style={styles.label}>Starting data</Text>
               {[
-                { key: 'empty', title: 'Start empty', sub: 'Add your own products and customers' },
-                { key: 'demo', title: 'Load sample data', sub: 'Try the app with demo products, customers and sales' },
+                { key: 'empty', title: 'Start empty', sub: 'Add your own products' },
+                { key: 'demo', title: 'Load sample data', sub: 'Try the app with demo products and sales' },
               ].map((o) => (
                 <TouchableOpacity
                   key={o.key}

@@ -136,59 +136,6 @@ export const INITIAL_PRODUCTS = [
   },
 ];
 
-export const INITIAL_CUSTOMERS = [
-  {
-    id: 'cust-001',
-    name: 'Kamal Perera',
-    phone: '0771234567',
-    address: 'No 45, Temple Road, Colombo 03',
-    credit_limit: 25000.00,
-    credit_balance: 4500.00,
-    total_spent: 68500.00,
-    notes: 'Regular morning customer - Grocery & Bakery',
-  },
-  {
-    id: 'cust-002',
-    name: 'Nimal Fernando',
-    phone: '0719876543',
-    address: '12/A Galle Road, Dehiwala',
-    credit_limit: 15000.00,
-    credit_balance: 0.00,
-    total_spent: 42000.00,
-    notes: 'Prompt payer, prefers Card',
-  },
-  {
-    id: 'cust-003',
-    name: 'Priya Jayawardena',
-    phone: '0765551234',
-    address: '78 Flower Road, Colombo 07',
-    credit_limit: 30000.00,
-    credit_balance: 12800.00,
-    total_spent: 94200.00,
-    notes: 'Khata account since 2024. Pays monthly.',
-  },
-  {
-    id: 'cust-004',
-    name: 'Sunil Silva',
-    phone: '0704449876',
-    address: '88 Kandy Road, Kiribathgoda',
-    credit_limit: 10000.00,
-    credit_balance: 2150.00,
-    total_spent: 31000.00,
-    notes: 'Small weekly credit account',
-  },
-  {
-    id: 'cust-005',
-    name: 'Anura Wickramasinghe',
-    phone: '0723338899',
-    address: '22 Station Lane, Nugegoda',
-    credit_limit: 50000.00,
-    credit_balance: 0.00,
-    total_spent: 125000.00,
-    notes: 'VIP wholesale customer',
-  },
-];
-
 const now = new Date();
 const todayIso = now.toISOString();
 const yesterdayIso = new Date(Date.now() - 86400000).toISOString();
@@ -197,8 +144,8 @@ const BASE_SALES = [
   {
     id: 'sale-1001',
     receipt_no: 'REC-001001',
-    customer_id: 'cust-001',
-    customer_name: 'Kamal Perera',
+    customer_id: null,
+    customer_name: 'Walk-in Customer',
     cashier: 'Admin',
     created_at: todayIso,
     subtotal: 1470.00,
@@ -233,14 +180,14 @@ const BASE_SALES = [
   {
     id: 'sale-1003',
     receipt_no: 'REC-001003',
-    customer_id: 'cust-003',
-    customer_name: 'Priya Jayawardena',
+    customer_id: null,
+    customer_name: 'Walk-in Customer',
     cashier: 'Admin',
     created_at: todayIso,
     subtotal: 4500.00,
     discount: 200.00,
     total: 4300.00,
-    payment_method: 'Credit',
+    payment_method: 'Card',
     change: 0.00,
     status: 'completed',
     items: [
@@ -270,14 +217,14 @@ const BASE_SALES = [
   {
     id: 'sale-1005',
     receipt_no: 'REC-001005',
-    customer_id: 'cust-004',
-    customer_name: 'Sunil Silva',
+    customer_id: null,
+    customer_name: 'Walk-in Customer',
     cashier: 'Admin',
     created_at: yesterdayIso,
     subtotal: 2150.00,
     discount: 0.00,
     total: 2150.00,
-    payment_method: 'Credit',
+    payment_method: 'Card',
     change: 0.00,
     status: 'completed',
     items: [
@@ -352,67 +299,3 @@ const buildSalesHistory = () => {
 };
 
 export const INITIAL_SALES = [...BASE_SALES, ...buildSalesHistory()];
-
-// Cash repayments received against credit bills (shown in the Reports "Right Now" and drawer figures)
-export const INITIAL_REPAYMENTS = [
-  {
-    id: 'pay-demo-1', customer_id: 'cust-003', customer_name: 'Priya Jayawardena',
-    amount: 2000.00, method: 'Cash', notes: '', at: new Date(Date.now() - 3 * 86400000).toISOString(),
-  },
-  {
-    id: 'pay-demo-2', customer_id: 'cust-001', customer_name: 'Kamal Perera',
-    amount: 1500.00, method: 'Cash', notes: '', at: new Date().toISOString(),
-  },
-];
-
-export const INITIAL_CREDIT_BILLS = [
-  {
-    id: 'cb-001',
-    customer_id: 'cust-001',
-    customer_name: 'Kamal Perera',
-    sale_id: 'sale-0995',
-    receipt_no: 'REC-000995',
-    date: yesterdayIso,
-    total_amount: 4500.00,
-    paid_amount: 0.00,
-    remaining_amount: 4500.00,
-    status: 'pending',
-  },
-  {
-    id: 'cb-002',
-    customer_id: 'cust-003',
-    customer_name: 'Priya Jayawardena',
-    sale_id: 'sale-1003',
-    receipt_no: 'REC-001003',
-    date: todayIso,
-    total_amount: 4300.00,
-    paid_amount: 0.00,
-    remaining_amount: 4300.00,
-    status: 'pending',
-  },
-  {
-    id: 'cb-003',
-    customer_id: 'cust-003',
-    customer_name: 'Priya Jayawardena',
-    sale_id: 'sale-0988',
-    receipt_no: 'REC-000988',
-    date: new Date(Date.now() - 3 * 86400000).toISOString(),
-    total_amount: 10500.00,
-    paid_amount: 2000.00,
-    remaining_amount: 8500.00,
-    status: 'partial',
-  },
-  {
-    id: 'cb-004',
-    customer_id: 'cust-004',
-    customer_name: 'Sunil Silva',
-    sale_id: 'sale-1005',
-    receipt_no: 'REC-001005',
-    date: yesterdayIso,
-    total_amount: 2150.00,
-    paid_amount: 0.00,
-    remaining_amount: 2150.00,
-    status: 'pending',
-  },
-];
-

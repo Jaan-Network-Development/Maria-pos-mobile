@@ -8,7 +8,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCart } from '../../../src/context/CartContext';
 import { useAuth } from '../../../src/context/AuthContext';
-import { productsApi, salesApi, customersApi, settingsApi, STORAGE_PARKED_CARTS } from '../../../src/services/api';
+import { productsApi, salesApi, settingsApi, STORAGE_PARKED_CARTS } from '../../../src/services/api';
 import { printerService } from '../../../src/services/printerService';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
 import { lineNet, money, getCurrency } from '../../../src/utils/format';
@@ -67,8 +67,6 @@ function CartItemRow({ item, onQtyChange, onRemove }) {
   );
 }
 
-const DEFAULT_CUSTOMER = { id: null, name: 'Walk-in Customer' };
-
 // ─── Main Billing Screen ─────────────────────────────────────
 export default function BillingScreen() {
   const { width } = useWindowDimensions();
@@ -87,12 +85,6 @@ export default function BillingScreen() {
   const [cashTendered, setCashTendered] = useState('');
   const [processing, setProcessing] = useState(false);
   const [cartVisible, setCartVisible] = useState(false);
-
-  // Customer state & picker
-  const [selectedCustomer, setSelectedCustomer] = useState(DEFAULT_CUSTOMER);
-  const [customerModal, setCustomerModal] = useState(false);
-  const [customerList, setCustomerList] = useState([]);
-  const [customerSearch, setCustomerSearch] = useState('');
 
   // Parked bills
   const [parkedCarts, setParkedCarts] = useState([]);
@@ -165,24 +157,6 @@ export default function BillingScreen() {
     else setScanHint(`Stock limit reached for ${product.name}`);
   };
 
-  // Load Customers for Picker
-  const openCustomerPicker = async () => {
-    try {
-      const list = await customersApi.list(customerSearch);
-      setCustomerList(list || []);
-      // iOS cannot present this modal while the cart or payment modal is still on screen
-      if (cartVisible || paymentModal) {
-        afterModalsClose(() => setCustomerModal(true));
-        setCartVisible(false);
-        setPaymentModal(false);
-        return;
-      }
-      setCustomerModal(true);
-    } catch (e) {
-      Alert.alert('Error', 'Could not load customers');
-    }
-  };
-
   // Park active cart
   const handleParkCart = async () => {
     if (items.length === 0) {
@@ -194,7 +168,6 @@ export default function BillingScreen() {
       {
         id: `parked-${Date.now()}`,
         date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        customer: selectedCustomer,
         items: [...items],
         discount,
         subtotal,
@@ -204,7 +177,6 @@ export default function BillingScreen() {
     await AsyncStorage.setItem(STORAGE_PARKED_CARTS, JSON.stringify(newParked));
     setParkedCarts(newParked);
     clearCart();
-    setSelectedCustomer(DEFAULT_CUSTOMER);
     Alert.alert('Cart Parked', 'You can resume this bill from the top "Parked" button.');
   };
 
@@ -226,7 +198,6 @@ export default function BillingScreen() {
       restored.push({ ...prod, qty, itemDiscount: i.itemDiscount || 0 });
     });
     loadItems(restored, parked.discount || 0);
-    setSelectedCustomer(parked.customer || DEFAULT_CUSTOMER);
 
     const remaining = parkedCarts.filter((p) => p.id !== parked.id);
     await AsyncStorage.setItem(STORAGE_PARKED_CARTS, JSON.stringify(remaining));
@@ -250,29 +221,6 @@ export default function BillingScreen() {
   };
 
   const handleConfirmSale = async () => {
-    // Credit Sale Validation
-    if (paymentMethod === 'Credit') {
-      if (!selectedCustomer.id) {
-        Alert.alert(
-          'Customer Required',
-          'Please select a registered customer for Credit ("Pay Later") sales.',
-          [
-            { text: 'Cancel' },
-            { text: 'Select Customer', onPress: () => { setPaymentModal(false); openCustomerPicker(); } },
-          ]
-        );
-        return;
-      }
-      const availableCredit = (selectedCustomer.credit_limit || 0) - (selectedCustomer.credit_balance || 0);
-      if (total > availableCredit) {
-        Alert.alert(
-          'Credit Limit Exceeded',
-          `Sale total (${money(total, 2)}) exceeds available credit limit (${money(availableCredit, 2)}).\nMax Limit: ${money(selectedCustomer.credit_limit, 0)}.`
-        );
-        return;
-      }
-    }
-
     const tendered = parseFloat(cashTendered);
     const change = paymentMethod === 'Cash' ? tendered - total : 0;
 
@@ -298,8 +246,8 @@ export default function BillingScreen() {
         total,
         cashier: user?.full_name || user?.username || 'Admin',
         payment_method: paymentMethod,
-        customer_id: selectedCustomer.id,
-        customer_name: selectedCustomer.name,
+        customer_id: null,
+        customer_name: 'Walk-in Customer',
         cash_tendered: paymentMethod === 'Cash' ? tendered : null,
         change_given: paymentMethod === 'Cash' ? change : null,
         receipt_no: receiptNo,
@@ -309,7 +257,6 @@ export default function BillingScreen() {
 
       const finish = () => {
         clearCart();
-        setSelectedCustomer(DEFAULT_CUSTOMER);
         setPaymentModal(false);
         setCashTendered('');
         setPaymentMethod('Cash');
@@ -330,7 +277,6 @@ export default function BillingScreen() {
       Alert.alert(
         'Sale Complete',
         `Receipt: ${receiptNo}
-Customer: ${selectedCustomer.name}
 Payment: ${paymentMethod}` +
           (paymentMethod === 'Cash' ? `
 Change: ${money(change, 2)}` : ''),
@@ -351,24 +297,6 @@ Change: ${money(change, 2)}` : ''),
   // Cart Panel
   const renderCartPanel = () => (
     <View style={[styles.cartPanel, isTablet && styles.cartPanelTablet]}>
-      {/* Customer Selector Chip */}
-      <View style={styles.customerSelectorBar}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.customerSelectLabel}>CUSTOMER</Text>
-          <Text style={styles.customerSelectName} numberOfLines={1}>
-            <Icon name="person-outline" size={14} color={Colors.textSecondary} /> {selectedCustomer.name}
-          </Text>
-          {selectedCustomer.id && (
-            <Text style={styles.customerSelectDebt}>
-              Debt: {money(parseFloat(selectedCustomer.credit_balance || 0), 2)} / Max: {money(parseFloat(selectedCustomer.credit_limit || 0), 0)}
-            </Text>
-          )}
-        </View>
-        <TouchableOpacity style={styles.changeCustBtn} onPress={openCustomerPicker}>
-          <Text style={styles.changeCustBtnText}>Change</Text>
-        </TouchableOpacity>
-      </View>
-
       <View style={styles.cartHeader}>
         <Text style={styles.cartTitle}><Icon name="cart-outline" size={16} color={Colors.textPrimary} /> Cart ({itemCount})</Text>
         <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
@@ -549,25 +477,12 @@ Change: ${money(change, 2)}` : ''),
           <Text style={styles.payTitle}><Icon name="card-outline" size={18} color={Colors.textPrimary} /> Payment</Text>
           <Text style={styles.payTotal}>{money(total, 2)}</Text>
 
-          {/* Customer Indicator */}
-          <View style={styles.payCustBox}>
-            <Text style={styles.payCustText}>
-              Billed To: <Text style={{ fontWeight: '800', color: Colors.accent }}>{selectedCustomer.name}</Text>
-            </Text>
-            {selectedCustomer.id && (
-              <Text style={styles.payCustLimit}>
-                Available Credit: {money(((selectedCustomer.credit_limit || 0) - (selectedCustomer.credit_balance || 0)), 2)}
-              </Text>
-            )}
-          </View>
-
           <Text style={styles.payLabel}>Payment Method</Text>
           <View style={styles.payMethods}>
             {[
               { key: 'Cash', label: 'Cash', icon: 'cash-outline' },
               { key: 'Card', label: 'Card', icon: 'card-outline' },
               { key: 'Online / QR', label: 'QR', icon: 'qr-code-outline' },
-              { key: 'Credit', label: 'Credit (Khata)', icon: 'document-text-outline' },
             ].map((m) => (
               <TouchableOpacity
                 key={m.key}
@@ -605,20 +520,6 @@ Change: ${money(change, 2)}` : ''),
             </View>
           )}
 
-          {paymentMethod === 'Credit' && (
-            <View style={styles.creditAlertBox}>
-              <Text style={styles.creditAlertTitle}><Icon name="document-text-outline" size={14} color={Colors.textPrimary} /> Credit ("Pay Later") Sale</Text>
-              <Text style={styles.creditAlertBody}>
-                The amount of {money(total, 2)} will be added to {selectedCustomer.name}'s credit balance.
-              </Text>
-              {!selectedCustomer.id && (
-                <TouchableOpacity style={styles.selectCustPromptBtn} onPress={() => { setPaymentModal(false); openCustomerPicker(); }}>
-                  <Text style={styles.selectCustPromptText}><Icon name="hand-left-outline" size={14} color={Colors.accent} /> Tap to Select Customer</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
-
           <View style={styles.payActions}>
             <TouchableOpacity
               style={styles.cancelBtn}
@@ -644,65 +545,6 @@ Change: ${money(change, 2)}` : ''),
         </SafeAreaView>
       </Modal>
 
-      {/* Customer Picker Modal */}
-      <Modal visible={customerModal} animationType="slide">
-        <SafeAreaView style={{ flex: 1, backgroundColor: Colors.primary }}>
-          <View style={styles.pickerHeader}>
-            <Text style={styles.pickerTitle}>Select Customer</Text>
-            <TouchableOpacity onPress={() => setCustomerModal(false)}>
-              <Text style={{ fontSize: 18, color: Colors.accent, fontWeight: '700' }}>Done</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={{ padding: Spacing.md }}>
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search name or phone..."
-              value={customerSearch}
-              onChangeText={async (v) => {
-                setCustomerSearch(v);
-                const list = await customersApi.list(v);
-                setCustomerList(list || []);
-              }}
-            />
-          </View>
-
-          <TouchableOpacity
-            style={styles.walkInRow}
-            onPress={() => {
-              setSelectedCustomer(DEFAULT_CUSTOMER);
-              setCustomerModal(false);
-            }}
-          >
-            <Text style={styles.walkInText}><Icon name="person-outline" size={14} color={Colors.accent} /> Walk-in Customer (Default)</Text>
-          </TouchableOpacity>
-
-          <FlatList
-            data={customerList}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={{ padding: Spacing.md, gap: Spacing.xs }}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={styles.pickerCustCard}
-                onPress={() => {
-                  setSelectedCustomer(item);
-                  setCustomerModal(false);
-                }}
-              >
-                <View>
-                  <Text style={styles.pickerCustName}>{item.name}</Text>
-                  <Text style={styles.pickerCustPhone}><Icon name="call-outline" size={12} color={Colors.textSecondary} /> {item.phone || 'No phone'}</Text>
-                </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={styles.pickerCustDebt}>Debt: {money(parseFloat(item.credit_balance || 0), 0)}</Text>
-                  <Text style={styles.pickerCustLimit}>Limit: {money(parseFloat(item.credit_limit || 0), 0)}</Text>
-                </View>
-              </TouchableOpacity>
-            )}
-          />
-        </SafeAreaView>
-      </Modal>
-
       {/* Parked Carts Modal */}
       <Modal visible={parkedModal} transparent animationType="fade">
         <View style={styles.modalOverlay}>
@@ -718,7 +560,6 @@ Change: ${money(change, 2)}` : ''),
               {parkedCarts.map((p) => (
                 <View key={p.id} style={styles.parkedItemRow}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.parkedCust}>{p.customer?.name || 'Walk-in'}</Text>
                     <Text style={styles.parkedSub}>{p.items?.length || 0} items • {p.date}</Text>
                   </View>
                   <Text style={styles.parkedTotal}>{money(p.total)}</Text>

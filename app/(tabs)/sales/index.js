@@ -12,7 +12,7 @@ import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
 import Icon from '../../../src/components/Icon';
 
-const FILTERS = ['All', 'Today', 'Credit', 'Refunded'];
+const FILTERS = ['All', 'Today', 'Refunded'];
 
 export default function SalesHistoryScreen() {
   const [sales, setSales] = useState([]);
@@ -104,9 +104,7 @@ export default function SalesHistoryScreen() {
       const { amount } = await salesApi.refund(selectedSale.id, { reason: refundReason, items });
 
       const sale = selectedSale;
-      const refundNote = sale.payment_method === 'Credit'
-        ? "The amount was taken off the customer's credit balance."
-        : `Give the customer ${money(amount, 2)} back.`;
+      const refundNote = `Give the customer ${money(amount, 2)} back.`;
       Alert.alert('Return Completed', `Items returned to stock. ${refundNote}`);
       setRefundModalVisible(false);
       setSelectedSale(null);
@@ -144,7 +142,7 @@ export default function SalesHistoryScreen() {
       <View style={styles.filterBar}>
         <TextInput
           style={styles.searchInput}
-          placeholder="Search receipt #, customer..."
+          placeholder="Search receipt # or payment..."
           placeholderTextColor={Colors.textDisabled}
           value={search}
           onChangeText={setSearch}
@@ -208,9 +206,7 @@ export default function SalesHistoryScreen() {
                 </View>
 
                 <View style={styles.cardBottom}>
-                  <Text style={styles.customerName} numberOfLines={1}>
-                    <Icon name="person-outline" size={12} color={Colors.textSecondary} /> {item.customer_name || 'Walk-in Customer'}
-                  </Text>
+                  <View style={{ flex: 1 }} />
                   <View style={styles.badgeRow}>
                     <View style={[styles.badge, { backgroundColor: payColor + '20', borderColor: payColor }]}>
                       <Text style={[styles.badgeText, { color: payColor }]}>{item.payment_method}</Text>
@@ -249,7 +245,6 @@ export default function SalesHistoryScreen() {
 
               <ScrollView style={styles.modalScroll}>
                 <View style={styles.receiptSection}>
-                  <Text style={styles.receiptLabel}>Customer: <Text style={styles.receiptVal}>{selectedSale.customer_name || 'Walk-in'}</Text></Text>
                   <Text style={styles.receiptLabel}>Cashier: <Text style={styles.receiptVal}>{selectedSale.cashier || 'Admin'}</Text></Text>
                   <Text style={styles.receiptLabel}>Payment: <Text style={styles.receiptVal}>{selectedSale.payment_method}</Text></Text>
                   {(selectedSale.status === 'refunded' || selectedSale.status === 'partially_refunded') && (
@@ -445,7 +440,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     marginTop: Spacing.md, paddingTop: Spacing.xs, borderTopWidth: 1, borderTopColor: Colors.border,
   },
-  customerName: { fontSize: FontSizes.xs, color: Colors.textSecondary, flex: 1, marginRight: Spacing.sm },
   badgeRow: { flexDirection: 'row', gap: 6 },
   badge: {
     paddingHorizontal: 8, paddingVertical: 2, borderRadius: Radius.sm,

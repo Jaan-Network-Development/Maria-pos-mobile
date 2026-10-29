@@ -54,13 +54,6 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="customers/index"
-        options={{
-          title: 'Customers',
-          tabBarIcon: ({ focused }) => <TabIcon name="people" focused={focused} />,
-        }}
-      />
-      <Tabs.Screen
         name="inventory/index"
         options={{
           title: 'Inventory',

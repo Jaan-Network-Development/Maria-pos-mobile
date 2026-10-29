@@ -4,10 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import {
   INITIAL_PRODUCTS,
-  INITIAL_CUSTOMERS,
   INITIAL_SALES,
-  INITIAL_CREDIT_BILLS,
-  INITIAL_REPAYMENTS,
 } from './dummyData';
 import { lineNet, localDateKey, parseDateKey, money, setCurrency } from '../utils/format';
 
@@ -43,6 +40,10 @@ async function saveStored(key, data) {
 async function multiSave(entries) {
   await AsyncStorage.multiSet(entries.map(([k, v]) => [k, JSON.stringify(v)]));
 }
+
+// Unique even when two records are created in the same millisecond
+let idSeq = 0;
+const uid = (prefix) => `${prefix}-${Date.now()}-${++idSeq}`;
 
 const num = (v) => parseFloat(v) || 0;
 const int = (v) => parseInt(v, 10) || 0;
@@ -120,10 +121,9 @@ export const dataApi = {
   loadDemo: async () => {
     await multiSave([
       [KEYS.products, INITIAL_PRODUCTS],
-      [KEYS.customers, INITIAL_CUSTOMERS],
+      [KEYS.customers, []],
       [KEYS.sales, INITIAL_SALES],
-      [KEYS.creditBills, INITIAL_CREDIT_BILLS],
-      [KEYS.repayments, INITIAL_REPAYMENTS],
+      [KEYS.creditBills, []],
     ]);
   },
 
@@ -183,7 +183,7 @@ export const productsApi = {
 
     const newProduct = {
       ...data,
-      id: `prod-${Date.now()}`,
+      id: uid('prod'),
       price: num(data.price),
       cost: num(data.cost),
       stock: Math.max(0, int(data.stock)),
@@ -195,7 +195,7 @@ export const productsApi = {
     if (newProduct.stock > 0) {
       const log = await getStored(KEYS.stockLog);
       log.unshift({
-        id: `sl-${Date.now()}`,
+        id: uid('sl'),
         product_id: newProduct.id,
         product_name: newProduct.name,
         delta: newProduct.stock,
@@ -231,7 +231,7 @@ export const productsApi = {
     if (items[idx].stock !== prev.stock) {
       const log = await getStored(KEYS.stockLog);
       log.unshift({
-        id: `sl-${Date.now()}`,
+        id: uid('sl'),
         product_id: id,
         product_name: items[idx].name,
         delta: items[idx].stock - prev.stock,
@@ -264,7 +264,7 @@ export const productsApi = {
 
     const log = await getStored(KEYS.stockLog);
     log.unshift({
-      id: `sl-${Date.now()}`,
+      id: uid('sl'),
       product_id: id,
       product_name: items[idx].name,
       delta: d,
@@ -304,7 +304,7 @@ export const customersApi = {
     const list = await getStored(KEYS.customers);
     const newCust = {
       ...data,
-      id: `cust-${Date.now()}`,
+      id: uid('cust'),
       credit_limit: data.credit_limit === '' ? 10000 : num(data.credit_limit),
       credit_balance: 0,
       total_spent: 0,
@@ -376,7 +376,7 @@ export const customersApi = {
       remainingToApply -= applyNow;
     }
 
-    const repaymentId = `pay-${Date.now()}`;
+    const repaymentId = uid('pay');
     repayments.unshift({
       id: repaymentId,
       customer_id: customerId,
@@ -429,7 +429,7 @@ export const salesApi = {
       }
     }
 
-    const saleId = `sale-${Date.now()}`;
+    const saleId = uid('sale');
     const receiptNo = data.receipt_no || data.receiptNo || `RCP-${Date.now().toString().slice(-6)}`;
 
     // Snapshot cost on each line so profit stays correct if the product cost changes later
@@ -458,7 +458,7 @@ export const salesApi = {
       if (data.payment_method === 'Credit') {
         customers[cIdx].credit_balance = round2((customers[cIdx].credit_balance || 0) + data.total);
         bills.unshift({
-          id: `cb-${Date.now()}`,
+          id: uid('cb'),
           customer_id: data.customer_id,
           customer_name: data.customer_name || customers[cIdx].name,
           sale_id: saleId,
@@ -615,8 +615,6 @@ export const reportsApi = {
     const { start, end } = rangeBounds(range, from, to);
     const sales = await getStored(KEYS.sales);
     const products = await getStored(KEYS.products);
-    const customers = await getStored(KEYS.customers);
-    const repayments = await getStored(KEYS.repayments);
 
     const costById = Object.fromEntries(products.map((p) => [p.id, p.cost || 0]));
     const inRange = (iso) => {
@@ -659,10 +657,6 @@ export const reportsApi = {
       }
     }
 
-    const repaid = repayments.filter((r) => inRange(r.at));
-    const repaymentsCash = repaid.filter((r) => r.method === 'Cash').reduce((a, r) => a + r.amount, 0);
-    const repaymentsTotal = repaid.reduce((a, r) => a + r.amount, 0);
-
     const labels = series.map((_, i) => {
       if (hourly) return i % 4 === 0 ? `${i}h` : '';
       const d = new Date(start.getTime() + i * DAY);
@@ -678,8 +672,6 @@ export const reportsApi = {
       avg_bill: transactions > 0 ? round2(revenue / transactions) : 0,
       gross_profit: round2(revenue - cost),
       payment_breakdown: Object.fromEntries(Object.entries(payments).map(([k, v]) => [k, round2(v)])),
-      repayments_total: round2(repaymentsTotal),
-      cash_in_drawer: round2((payments.Cash || 0) + repaymentsCash),
       top_products: Object.values(top)
         .sort((a, b) => b.revenue - a.revenue)
         .slice(0, 10)
@@ -687,8 +679,6 @@ export const reportsApi = {
       series: { labels, data: series.map(round2), unit: hourly ? 'hour' : 'day' },
       low_stock_count: products.filter((p) => p.stock > 0 && p.stock <= threshold(p)).length,
       out_of_stock_count: products.filter((p) => p.stock <= 0).length,
-      credit_outstanding: round2(customers.reduce((a, c) => a + (c.credit_balance || 0), 0)),
-      customers_with_debt: customers.filter((c) => (c.credit_balance || 0) > 0).length,
       period_label: `${localDateKey(start)} to ${localDateKey(new Date(end.getTime() - DAY))}`,
     };
   },

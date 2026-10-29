@@ -134,7 +134,7 @@ export default function SettingsScreen() {
   const resetData = () => {
     Alert.alert(
       'Erase all data?',
-      'This permanently deletes every product, customer, sale and credit record on this device. This cannot be undone.',
+      'This permanently deletes every product and sale on this device. This cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
