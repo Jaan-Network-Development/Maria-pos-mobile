@@ -8,7 +8,7 @@ import { productsApi } from '../../../src/services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { money, getCurrency } from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
 import Screen from '../../../src/components/Screen';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
 import Icon from '../../../src/components/Icon';
@@ -196,15 +196,21 @@ function ProductForm({ product, categories, onSave, onClose }) {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: Colors.primary }}>
-      <View style={styles.formHeader}>
-        <TouchableOpacity onPress={onClose}>
+    <SafeAreaProvider>
+    <SafeAreaView style={{ flex: 1, backgroundColor: Colors.primary }} edges={['top', 'bottom', 'left', 'right']}>
+      <View style={[styles.formHeader, { paddingTop: Platform.OS === 'ios' ? Spacing.md : Spacing.lg }]}>
+        <TouchableOpacity onPress={onClose} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} style={{ minWidth: 70, paddingVertical: 6 }}>
           <Text style={{ color: Colors.accent, fontWeight: '700', fontSize: FontSizes.md }}>Cancel</Text>
         </TouchableOpacity>
         <Text style={styles.formTitle}>{product ? 'Edit Product' : 'Add Product'}</Text>
-        <TouchableOpacity onPress={handleSave} disabled={saving}>
-          {saving ? <ActivityIndicator color={Colors.accent} /> : (
-            <Text style={{ color: Colors.accent, fontWeight: '700', fontSize: FontSizes.md }}>Save</Text>
+        <TouchableOpacity
+          onPress={handleSave}
+          disabled={saving}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          style={{ minWidth: 70, alignItems: 'center', backgroundColor: Colors.accent, borderRadius: Radius.md, paddingVertical: 8, paddingHorizontal: 14 }}
+        >
+          {saving ? <ActivityIndicator color="#fff" /> : (
+            <Text style={{ color: '#fff', fontWeight: '700', fontSize: FontSizes.md }}>Save</Text>
           )}
         </TouchableOpacity>
       </View>
@@ -263,6 +269,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
         hint="Point the camera at the product barcode"
       />
     </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
