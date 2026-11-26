@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform, useWindowDimensions,
+  StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform,
   Keyboard, TouchableWithoutFeedback,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -17,6 +17,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Screen from '../../../src/components/Screen';
 import Icon from '../../../src/components/Icon';
+import { useResponsive } from '../../../src/utils/responsive';
 
 // ─── Product Card ────────────────────────────────────────────
 function ProductCard({ item, onPress }) {
@@ -69,8 +70,11 @@ function CartItemRow({ item, onQtyChange, onRemove }) {
 
 // ─── Main Billing Screen ─────────────────────────────────────
 export default function BillingScreen() {
-  const { width } = useWindowDimensions();
-  const isTablet = width >= 768;
+  const { width, isTablet, isLandscape } = useResponsive();
+  const showSideCart = isTablet || (isLandscape && width >= 640);
+  const numColumns = showSideCart
+    ? (width >= 1100 ? 4 : width >= 850 ? 3 : 2)
+    : (isTablet ? 3 : 2);
 
   const { user } = useAuth();
   const { items, addItem, removeItem, updateQty, clearCart,
@@ -296,7 +300,7 @@ Change: ${money(change, 2)}` : ''),
 
   // Cart Panel
   const renderCartPanel = () => (
-    <View style={[styles.cartPanel, isTablet && styles.cartPanelTablet]}>
+    <View style={[styles.cartPanel, showSideCart && styles.cartPanelTablet]}>
       <View style={styles.cartHeader}>
         <Text style={styles.cartTitle}><Icon name="cart-outline" size={16} color={Colors.textPrimary} /> Cart ({itemCount})</Text>
         <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
@@ -388,7 +392,7 @@ Change: ${money(change, 2)}` : ''),
           >
             <Text style={styles.parkedBadgeText}><Icon name="barcode-outline" size={14} color={Colors.textOnAccent} /> Scan</Text>
           </TouchableOpacity>
-          {!isTablet && (
+          {!showSideCart && (
             <TouchableOpacity
               style={styles.cartBadge}
               onPress={() => setCartVisible(true)}
@@ -399,9 +403,9 @@ Change: ${money(change, 2)}` : ''),
         </View>
       </View>
 
-      <View style={[styles.body, isTablet && styles.bodyTablet]}>
+      <View style={[styles.body, showSideCart && styles.bodyTablet]}>
         {/* Product Grid */}
-        <View style={[styles.productsPane, isTablet && styles.productsPaneTablet]}>
+        <View style={[styles.productsPane, showSideCart && styles.productsPaneTablet]}>
           <TextInput
             style={styles.searchInput}
             placeholder="Search products..."
@@ -417,8 +421,8 @@ Change: ${money(change, 2)}` : ''),
             <FlatList
               data={products}
               keyExtractor={(item) => String(item.id)}
-              numColumns={isTablet ? 4 : 2}
-              key={isTablet ? 'tablet' : 'phone'}
+              numColumns={numColumns}
+              key={`grid-${numColumns}`}
               renderItem={({ item }) => (
                 <ProductCard item={item} onPress={handleAddProduct} />
               )}
@@ -431,8 +435,8 @@ Change: ${money(change, 2)}` : ''),
           )}
         </View>
 
-        {/* Tablet: side cart */}
-        {isTablet && renderCartPanel()}
+        {/* Tablet / Landscape: side cart */}
+        {showSideCart && renderCartPanel()}
       </View>
 
       <BarcodeScannerModal
@@ -442,8 +446,8 @@ Change: ${money(change, 2)}` : ''),
         hint={scanHint || 'Point the camera at a product barcode. Scan as many as you like.'}
       />
 
-      {/* Phone: cart modal */}
-      {!isTablet && (
+      {/* Phone portrait: cart modal */}
+      {!showSideCart && (
         <Modal
           visible={cartVisible}
           animationType="slide"
@@ -467,13 +471,13 @@ Change: ${money(change, 2)}` : ''),
       <Modal
         visible={paymentModal}
         animationType="slide"
-        presentationStyle="pageSheet"
+        presentationStyle={isTablet ? 'formSheet' : 'pageSheet'}
         onDismiss={runPending}
         onRequestClose={() => setPaymentModal(false)}
       >
         <SafeAreaView style={styles.payModal}>
           <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, width: '100%', maxWidth: 520, alignSelf: 'center' }}>
           <Text style={styles.payTitle}><Icon name="card-outline" size={18} color={Colors.textPrimary} /> Payment</Text>
           <Text style={styles.payTotal}>{money(total, 2)}</Text>
 
@@ -675,6 +679,8 @@ const styles = StyleSheet.create({
   },
   cartPanelTablet: {
     flex: 1,
+    minWidth: 280,
+    maxWidth: 420,
     borderLeftWidth: 1,
     borderLeftColor: Colors.border,
     borderTopLeftRadius: 0,

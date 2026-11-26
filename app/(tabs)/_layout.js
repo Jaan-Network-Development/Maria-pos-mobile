@@ -1,30 +1,40 @@
 import { Tabs } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../src/theme/colors';
 import Icon from '../../src/components/Icon';
+import { useResponsive } from '../../src/utils/responsive';
 
-function TabIcon({ name, focused }) {
+function TabIcon({ name, focused, size = 22 }) {
   return (
     <Icon
       name={focused ? name : `${name}-outline`}
-      size={focused ? 24 : 22}
+      size={focused ? size + 2 : size}
       color={focused ? Colors.accent : Colors.textDisabled}
     />
   );
 }
 
 export default function TabsLayout() {
+  // Android draws the app behind the system navigation bar; lift the tabs above it
+  // (large inset with 3-button navigation, small with gestures).
+  const { bottom } = useSafeAreaInsets();
+  const { isTablet, isLandscape } = useResponsive();
+  const useWideTabs = isTablet || isLandscape;
+  const barHeight = (isLandscape && !isTablet ? 48 : 60) + bottom;
+
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: Colors.accent,
         tabBarInactiveTintColor: Colors.textDisabled,
+        tabBarLabelPosition: useWideTabs ? 'beside-icon' : 'below-icon',
         tabBarStyle: {
           backgroundColor: Colors.primary,
           borderTopColor: Colors.border,
           borderTopWidth: 1,
-          height: 62,
-          paddingBottom: 6,
+          height: barHeight,
+          paddingBottom: (isLandscape && !isTablet ? 4 : 6) + bottom,
           paddingTop: 4,
           elevation: 12,
           shadowColor: '#000',
@@ -33,9 +43,10 @@ export default function TabsLayout() {
           shadowRadius: 8,
         },
         tabBarLabelStyle: {
-          fontSize: 9.5,
+          fontSize: useWideTabs ? 12 : 9.5,
           fontWeight: '700',
-          marginTop: 1,
+          marginTop: useWideTabs ? 0 : 1,
+          marginLeft: useWideTabs ? 6 : 0,
         },
       }}
     >

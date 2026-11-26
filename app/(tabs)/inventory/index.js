@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Screen from '../../../src/components/Screen';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
 import Icon from '../../../src/components/Icon';
+import { useResponsive } from '../../../src/utils/responsive';
 
 const DEFAULT_CATEGORIES = ['Beverages', 'Snacks', 'Electronics', 'Clothing', 'Other'];
 
@@ -27,9 +28,9 @@ function StockBadge({ stock, threshold = 5 }) {
   );
 }
 
-function ProductRow({ item, onEdit, onDelete, onAdjust }) {
+function ProductRow({ item, onEdit, onDelete, onAdjust, isGrid }) {
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, isGrid && styles.rowGrid]}>
       <View style={{ flex: 1 }}>
         <Text style={styles.rowName}>{item.name}</Text>
         <Text style={styles.rowSku}>SKU: {item.sku || '—'}  •  {item.category || 'Uncategorized'}</Text>
@@ -208,7 +209,10 @@ function ProductForm({ product, categories, onSave, onClose }) {
           )}
         </TouchableOpacity>
       </View>
-      <ScrollView style={{ padding: Spacing.lg }} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={{ padding: Spacing.lg, width: '100%', maxWidth: 640, alignSelf: 'center' }}
+        keyboardShouldPersistTaps="handled"
+      >
         {field('Product Name *', 'name', { placeholder: 'e.g. Coca-Cola 500ml' })}
         {field('SKU', 'sku', { placeholder: 'e.g. BEV-001' })}
         <View style={styles.formGroup}>
@@ -267,6 +271,8 @@ function ProductForm({ product, categories, onSave, onClose }) {
 }
 
 export default function InventoryScreen() {
+  const { isWide } = useResponsive();
+  const numColumns = isWide ? 2 : 1;
   const [allProducts, setAllProducts] = useState([]);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
@@ -396,8 +402,11 @@ export default function InventoryScreen() {
         <FlatList
           data={products}
           keyExtractor={(item) => String(item.id)}
+          numColumns={numColumns}
+          key={`inv-${numColumns}`}
+          columnWrapperStyle={numColumns > 1 ? { paddingHorizontal: Spacing.md, gap: Spacing.sm } : undefined}
           renderItem={({ item }) => (
-            <ProductRow item={item} onEdit={openEdit} onDelete={handleDelete} onAdjust={setAdjustProduct} />
+            <ProductRow item={item} isGrid={numColumns > 1} onEdit={openEdit} onDelete={handleDelete} onAdjust={setAdjustProduct} />
           )}
           contentContainerStyle={{ paddingBottom: Spacing.xl }}
           showsVerticalScrollIndicator={false}
@@ -494,6 +503,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1, borderColor: Colors.border,
     elevation: 1,
+  },
+  rowGrid: {
+    flex: 1,
+    marginHorizontal: 0,
   },
   rowName: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary },
   rowSku: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2 },

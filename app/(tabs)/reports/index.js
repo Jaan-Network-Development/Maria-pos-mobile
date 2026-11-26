@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
-  ActivityIndicator, Alert, Platform, useWindowDimensions,
+  ActivityIndicator, Alert, Platform,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { reportsApi, settingsApi } from '../../../src/services/api';
@@ -12,12 +12,13 @@ import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
 import { LineChart } from 'react-native-chart-kit';
 import Icon from '../../../src/components/Icon';
+import { useResponsive } from '../../../src/utils/responsive';
 
 const RANGES = ['Today', 'This Week', 'This Month', 'Custom'];
 
-function MetricCard({ icon, label, value, color = Colors.accent, sub }) {
+function MetricCard({ icon, label, value, color = Colors.accent, sub, style }) {
   return (
-    <View style={styles.metricCard}>
+    <View style={[styles.metricCard, style]}>
       <Icon name={icon} size={24} color={color} style={styles.metricIcon} />
       <Text style={[styles.metricValue, { color }]}>{value}</Text>
       <Text style={styles.metricLabel}>{label}</Text>
@@ -29,7 +30,9 @@ function MetricCard({ icon, label, value, color = Colors.accent, sub }) {
 const rs = (n) => money(n);
 
 export default function ReportsScreen() {
-  const { width } = useWindowDimensions();
+  const { width, isWide } = useResponsive();
+  const chartWidth = Math.min(width, 1000) - Spacing.md * 2 - Spacing.lg * 2;
+  const metricStyle = isWide ? { minWidth: width >= 900 ? '18%' : '30%' } : undefined;
   const todayKey = localDateKey(new Date());
   const [range, setRange] = useState('Today');
   const [from, setFrom] = useState(todayKey);
@@ -153,11 +156,11 @@ export default function ReportsScreen() {
 
           {/* Metric Cards */}
           <View style={styles.metricsGrid}>
-            <MetricCard icon="cash-outline" label="Revenue" color={Colors.accent} value={rs(data?.total_revenue)} />
-            <MetricCard icon="receipt-outline" label="Bills" color={Colors.info} value={String(data?.total_transactions || 0)} />
-            <MetricCard icon="cube-outline" label="Items Sold" color={Colors.success} value={String(data?.total_items || 0)} />
-            <MetricCard icon="wallet-outline" label="Avg. Bill" color={Colors.warning} value={rs(data?.avg_bill)} />
-            <MetricCard icon="trending-up-outline" label="Gross Profit" color={Colors.success} value={rs(data?.gross_profit)} />
+            <MetricCard style={metricStyle} icon="cash-outline" label="Revenue" color={Colors.accent} value={rs(data?.total_revenue)} />
+            <MetricCard style={metricStyle} icon="receipt-outline" label="Bills" color={Colors.info} value={String(data?.total_transactions || 0)} />
+            <MetricCard style={metricStyle} icon="cube-outline" label="Items Sold" color={Colors.success} value={String(data?.total_items || 0)} />
+            <MetricCard style={metricStyle} icon="wallet-outline" label="Avg. Bill" color={Colors.warning} value={rs(data?.avg_bill)} />
+            <MetricCard style={metricStyle} icon="trending-up-outline" label="Gross Profit" color={Colors.success} value={rs(data?.gross_profit)} />
           </View>
 
           {!hasSales && (
@@ -176,7 +179,7 @@ export default function ReportsScreen() {
               </Text>
               <LineChart
                 data={{ labels: series.labels, datasets: [{ data: series.data.length ? series.data : [0] }] }}
-                width={width - Spacing.md * 2 - Spacing.lg * 2}
+                width={chartWidth}
                 height={180}
                 chartConfig={chartConfig}
                 bezier
@@ -188,32 +191,34 @@ export default function ReportsScreen() {
             </View>
           )}
 
-          {/* Payment Breakdown */}
-          {breakdown.length > 0 && (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}><Icon name="card-outline" size={16} color={Colors.textPrimary} /> Payment Methods</Text>
-              {breakdown.map(([method, amount]) => {
-                const pct = data.total_revenue > 0 ? (amount / data.total_revenue) * 100 : 0;
-                return (
-                  <View key={method} style={styles.payRow}>
-                    <Text style={styles.payMethod} numberOfLines={1}>{method}</Text>
-                    <View style={styles.payBar}>
-                      <View style={[styles.payBarFill, { width: `${pct}%` }]} />
+          <View style={isWide ? styles.twoColRow : undefined}>
+            {/* Payment Breakdown */}
+            {breakdown.length > 0 && (
+              <View style={[styles.section, isWide && { flex: 1 }]}>
+                <Text style={styles.sectionTitle}><Icon name="card-outline" size={16} color={Colors.textPrimary} /> Payment Methods</Text>
+                {breakdown.map(([method, amount]) => {
+                  const pct = data.total_revenue > 0 ? (amount / data.total_revenue) * 100 : 0;
+                  return (
+                    <View key={method} style={styles.payRow}>
+                      <Text style={styles.payMethod} numberOfLines={1}>{method}</Text>
+                      <View style={styles.payBar}>
+                        <View style={[styles.payBarFill, { width: `${pct}%` }]} />
+                      </View>
+                      <Text style={styles.payAmount}>{rs(amount)}</Text>
                     </View>
-                    <Text style={styles.payAmount}>{rs(amount)}</Text>
-                  </View>
-                );
-              })}
-            </View>
-          )}
+                  );
+                })}
+              </View>
+            )}
 
-          {/* Stock snapshot (current, not period-based) */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}><Icon name="albums-outline" size={16} color={Colors.textPrimary} /> Right Now</Text>
-            <View style={styles.snapRow}><Text style={styles.snapLabel}>Low stock items</Text>
-              <Text style={[styles.snapVal, data?.low_stock_count > 0 && { color: Colors.warning }]}>{data?.low_stock_count || 0}</Text></View>
-            <View style={[styles.snapRow, { borderBottomWidth: 0 }]}><Text style={styles.snapLabel}>Out of stock items</Text>
-              <Text style={[styles.snapVal, data?.out_of_stock_count > 0 && { color: Colors.danger }]}>{data?.out_of_stock_count || 0}</Text></View>
+            {/* Stock snapshot (current, not period-based) */}
+            <View style={[styles.section, isWide && { flex: 1 }]}>
+              <Text style={styles.sectionTitle}><Icon name="albums-outline" size={16} color={Colors.textPrimary} /> Right Now</Text>
+              <View style={styles.snapRow}><Text style={styles.snapLabel}>Low stock items</Text>
+                <Text style={[styles.snapVal, data?.low_stock_count > 0 && { color: Colors.warning }]}>{data?.low_stock_count || 0}</Text></View>
+              <View style={[styles.snapRow, { borderBottomWidth: 0 }]}><Text style={styles.snapLabel}>Out of stock items</Text>
+                <Text style={[styles.snapVal, data?.out_of_stock_count > 0 && { color: Colors.danger }]}>{data?.out_of_stock_count || 0}</Text></View>
+            </View>
           </View>
 
           {/* Top Products */}
@@ -280,7 +285,8 @@ const styles = StyleSheet.create({
   rangeChipText: { fontSize: FontSizes.sm, color: Colors.textSecondary, fontWeight: '600' },
   rangeChipTextActive: { color: Colors.accent },
   loadingBox: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  content: { padding: Spacing.md, paddingBottom: Spacing.xxl },
+  content: { padding: Spacing.md, paddingBottom: Spacing.xxl, width: '100%', maxWidth: 1000, alignSelf: 'center' },
+  twoColRow: { flexDirection: 'row', gap: Spacing.md, alignItems: 'flex-start' },
 
   metricsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.md },
   metricCard: {

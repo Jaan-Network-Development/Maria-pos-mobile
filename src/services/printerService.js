@@ -2,10 +2,89 @@
 // Receipt printing via expo-print (system print dialog / AirPrint / Android print services).
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Print from 'expo-print';
+import { Platform, PermissionsAndroid } from 'react-native';
+import RNBluetoothClassic from 'react-native-bluetooth-classic';
+import { Buffer } from 'buffer';
 import { settingsApi } from './api';
-import { escapeHtml, lineNet, itemDiscountOf, money } from '../utils/format';
+import { logoToEscPos } from '../utils/logo';
+import { escapeHtml } from '../utils/format';
+import { buildReceipt } from '../utils/receipt';
 
 const PRINTER_KEY = 'printer_config';
+
+// ─── Bluetooth ESC/POS (Android, e.g. Xprinter XP-801A) ─────────────────────
+// ESC/POS control codes are all < 0x80, so a plain ASCII string is safe to send.
+const ESC_INIT = '\x1b@';
+// CODE128 (subset B) barcode, centred, without printed digits
+const barcodeCommand = (value) => {
+  const data = `{B${toAscii(value).replace(/\{/g, '')}`;
+  return (
+    '\x1ba\x01' + // centre
+    '\x1dh\x50' + // height 80 dots
+    '\x1dw\x02' + // module width
+    '\x1dH\x00' + // no human readable text
+    '\x1dk\x49' + String.fromCharCode(data.length) + data +
+    '\n\x1ba\x00'
+  );
+};
+const ESC_CUT = '\x1d\x56\x42\x00'; // feed to cut position + partial cut
+const toAscii = (t) =>
+  String(t)
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '') // accented letters print as the plain letter
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\u20b9/g, 'INR ')
+    .replace(/\u20ac/g, 'EUR ')
+    .replace(/\u00a3/g, 'GBP ')
+    .replace(/[^\x09\x0a\x20-\x7e]/g, '?');
+
+async function ensureBluetoothPermission() {
+  if (Platform.OS !== 'android') throw new Error('Bluetooth printing is only supported on Android.');
+  if (Platform.Version >= 31) {
+    const res = await PermissionsAndroid.requestMultiple([
+      PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
+      PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
+    ]);
+    if (Object.values(res).some((v) => v !== PermissionsAndroid.RESULTS.GRANTED)) {
+      throw new Error('Bluetooth permission was denied. Allow "Nearby devices" for this app in Android settings.');
+    }
+  } else {
+    const res = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
+    if (res !== PermissionsAndroid.RESULTS.GRANTED) throw new Error('Location permission is required for Bluetooth.');
+  }
+}
+
+async function printBluetooth(address, receiptLines, { logo, paperMm, barcode }) {
+  await ensureBluetoothPermission();
+  let device;
+  try {
+    device = await RNBluetoothClassic.getConnectedDevice(address);
+  } catch (_) {
+    device = null;
+  }
+  if (!device) {
+    device = await RNBluetoothClassic.connectToDevice(address, { delimiter: '', charset: 'ascii' });
+  }
+  const text = Array.isArray(receiptLines) ? receiptLines.join('\n') : String(receiptLines);
+  // Limit the print area to the chosen paper width, so the centred logo and barcode line
+  // up with the text even when a 58mm layout is printed on an 80mm printer.
+  const dots = paperMm >= 80 ? 576 : 384;
+  const setWidth = [0x1d, 0x57, dots & 0xff, dots >> 8]; // GS W nL nH
+  await device.write(ESC_INIT, 'ascii');
+  await device.write(Buffer.from(setWidth).toString('base64'), 'base64');
+  if (logo) {
+    let raster = null;
+    try {
+      raster = logoToEscPos(logo, dots);
+    } catch (e) {
+      console.log('Logo could not be converted:', e); // still print the bill
+    }
+    if (raster) await device.write(raster.toString('base64'), 'base64');
+  }
+  await device.write(toAscii(text) + '\n', 'ascii');
+  await device.write((barcode ? barcodeCommand(barcode) : '') + '\n\n\n' + ESC_CUT, 'ascii');
+}
 
 const isCancel = (err) => /cancel|did not complete/i.test(err?.message || '');
 
@@ -21,6 +100,26 @@ export const printerService = {
 
   clearConfig: async () => AsyncStorage.removeItem(PRINTER_KEY),
 
+  // Android: paired Bluetooth devices (pair the printer in Android Settings first, PIN usually 0000 or 1234)
+  listBluetoothPrinters: async () => {
+    await ensureBluetoothPermission();
+    if (!(await RNBluetoothClassic.isBluetoothEnabled())) await RNBluetoothClassic.requestBluetoothEnabled();
+    const devices = await RNBluetoothClassic.getBondedDevices();
+    return devices.map((d) => ({ name: d.name || d.address, address: d.address }));
+  },
+
+  selectBluetoothPrinter: async (device) => {
+    const config = { ...((await printerService.getConfig()) || {}), btAddress: device.address, btName: device.name };
+    await printerService.saveConfig(config);
+    return config;
+  },
+
+  clearBluetoothPrinter: async () => {
+    const { btAddress, btName, ...rest } = (await printerService.getConfig()) || {};
+    await printerService.saveConfig(rest);
+    return rest;
+  },
+
   // iOS only: lets the user pick an AirPrint printer once so later prints skip the picker
   selectPrinter: async () => {
     const printer = await Print.selectPrinterAsync();
@@ -30,8 +129,14 @@ export const printerService = {
   },
 
   // Resolves true when sent, false when the user cancelled. Throws on a real failure.
-  print: async (receiptLines) => {
+  // The logo defaults to the one saved in store settings.
+  print: async (receiptLines, { barcode } = {}) => {
     const config = (await printerService.getConfig()) || {};
+    const { logo } = await settingsApi.get();
+    if (config.btAddress) {
+      await printBluetooth(config.btAddress, receiptLines, { logo, paperMm: config.paperMm || 58, barcode });
+      return true;
+    }
     const is80mm = (config.paperMm || 58) >= 80;
     const pageWidth = is80mm ? '80mm' : '58mm';
     const bodyWidth = is80mm ? '72mm' : '48mm';
@@ -60,6 +165,12 @@ export const printerService = {
               padding: 4mm 0;
               word-break: break-all;
             }
+            img {
+              display: block;
+              max-width: 80%;
+              max-height: 25mm;
+              margin: 0 auto 2mm;
+            }
             pre {
               white-space: pre-wrap;
               word-wrap: break-word;
@@ -70,7 +181,7 @@ export const printerService = {
             }
           </style>
         </head>
-        <body><pre>${textContent}</pre></body>
+        <body>${logo ? `<img src="data:image/png;base64,${logo}" />` : ''}<pre>${textContent}</pre></body>
       </html>
     `;
 
@@ -86,57 +197,7 @@ export const printerService = {
   // Builds and prints a receipt from a stored sale record
   printSale: async (sale, { reprint = false } = {}) => {
     const [store, config] = await Promise.all([settingsApi.get(), printerService.getConfig()]);
-    return printerService.print(buildReceipt(sale, store, { paperMm: config?.paperMm, reprint }));
+    const lines = buildReceipt(sale, store, { paperMm: config?.paperMm, reprint });
+    return printerService.print(lines, { barcode: sale.receipt_no });
   },
 };
-
-// ─── Receipt builder ──────────────────────────────────────────────────────────
-export function buildReceipt(sale, store = {}, { paperMm, reprint = false } = {}) {
-  const W = (paperMm || 58) >= 80 ? 48 : 32;
-  const line = '-'.repeat(W);
-
-  const center = (t = '') => {
-    const s = String(t).slice(0, W);
-    return ' '.repeat(Math.max(0, Math.floor((W - s.length) / 2))) + s;
-  };
-  const row = (l = '', r = '') => {
-    const space = Math.max(1, W - String(l).length - String(r).length);
-    return String(l) + ' '.repeat(space) + String(r);
-  };
-  const rs = (n) => money(n);
-
-  const out = [
-    center(store.store_name || 'MariaPOS'),
-    store.address ? center(store.address) : null,
-    store.phone ? center(`Tel: ${store.phone}`) : null,
-    line,
-    `Receipt : ${sale.receipt_no}${reprint ? ' (REPRINT)' : ''}`,
-    `Cashier : ${sale.cashier || '-'}`,
-    sale.customer_name && sale.customer_name !== 'Walk-in Customer' ? `Customer: ${sale.customer_name}` : null,
-    `Date    : ${new Date(sale.created_at || Date.now()).toLocaleString()}`,
-    line,
-  ];
-
-  for (const i of sale.items || []) {
-    const d = itemDiscountOf(i);
-    out.push(`${i.name}`);
-    out.push(row(`  ${i.qty} x ${(parseFloat(i.price) || 0).toFixed(2)}${d ? ` -${d}%` : ''}`, lineNet(i).toFixed(2)));
-  }
-
-  out.push(line);
-  out.push(row('Subtotal', rs(sale.subtotal ?? sale.total)));
-  if (sale.discount > 0) out.push(row('Discount', `-${rs(sale.discount)}`));
-  out.push(row('TOTAL', rs(sale.total)));
-  out.push(line);
-  out.push(row('Payment', sale.payment_method));
-  if (sale.payment_method === 'Cash') {
-    if (sale.cash_tendered != null) out.push(row('Tendered', rs(sale.cash_tendered)));
-    out.push(row('Change', rs(sale.change_given ?? sale.change ?? 0)));
-  }
-  if (sale.refunded_amount > 0) out.push(row('Refunded', `-${rs(sale.refunded_amount)}`));
-  out.push(line);
-  out.push(center(store.footer || 'Thank you!'));
-  out.push('', '', '');
-
-  return out.filter((l) => l !== null);
-}

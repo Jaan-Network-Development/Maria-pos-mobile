@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  TextInput, Alert, Platform, ActivityIndicator, Switch,
+  TextInput, Alert, Platform, ActivityIndicator, Switch, Image,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../../../src/context/AuthContext';
@@ -11,6 +11,8 @@ import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
 import Icon from '../../../src/components/Icon';
+import { pickLogo } from '../../../src/utils/logo';
+import { ORIENTATION_OPTIONS, applyOrientation } from '../../../src/utils/orientation';
 
 const CURRENCY_PRESETS = ['Rs.', 'LKR', '$', '€', '£', '₹'];
 
@@ -39,7 +41,7 @@ export default function SettingsScreen() {
   const { user, logout } = useAuth();
 
   // Store details
-  const [store, setStore] = useState({ store_name: '', address: '', phone: '', footer: '', auto_print: true, currency: 'Rs.' });
+  const [store, setStore] = useState({ store_name: '', address: '', phone: '', footer: '', auto_print: true, currency: 'Rs.', orientation: 'auto' });
   const [savingStore, setSavingStore] = useState(false);
 
   // Printer
@@ -83,15 +85,56 @@ export default function SettingsScreen() {
     }
   };
 
+  const saveLogo = async (logo) => {
+    await settingsApi.save({ logo });
+    setStore((s) => ({ ...s, logo })); // keep any unsaved text edits
+  };
+
+  const chooseLogo = async () => {
+    try {
+      const logo = await pickLogo();
+      if (logo) await saveLogo(logo);
+    } catch (e) {
+      Alert.alert('Could Not Add Logo', e.message);
+    }
+  };
+
   const toggleAutoPrint = async (value) => {
     setStore((s) => ({ ...s, auto_print: value }));
     try { await settingsApi.save({ auto_print: value }); } catch (e) { Alert.alert('Error', e.message); }
+  };
+
+  const changeOrientation = async (mode) => {
+    setStore((s) => ({ ...s, orientation: mode }));
+    await applyOrientation(mode);
+    try { await settingsApi.save({ orientation: mode }); } catch (e) { Alert.alert('Error', e.message); }
   };
 
   const setPaper = async (mm) => {
     const next = { ...(printerConfig || {}), paperMm: mm };
     await printerService.saveConfig(next);
     setPrinterConfig(next);
+  };
+
+  const [btDevices, setBtDevices] = useState(null);
+  const [btLoading, setBtLoading] = useState(false);
+
+  const loadBtDevices = async () => {
+    setBtLoading(true);
+    try {
+      const list = await printerService.listBluetoothPrinters();
+      setBtDevices(list);
+      if (!list.length) Alert.alert('No Paired Printers', 'Pair the printer in Android Settings > Bluetooth first (PIN is usually 0000 or 1234), then try again.');
+    } catch (e) {
+      Alert.alert('Bluetooth', e.message);
+    } finally {
+      setBtLoading(false);
+    }
+  };
+
+  const chooseBtDevice = async (d) => {
+    setPrinterConfig(await printerService.selectBluetoothPrinter(d));
+    setBtDevices(null);
   };
 
   const pickPrinter = async () => {
@@ -211,9 +254,48 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        {/* Display & Orientation */}
+        <SettingSection icon="phone-landscape-outline" title="Display & Orientation">
+          <View style={styles.printerForm}>
+            <Text style={styles.formLabel}>Screen Orientation</Text>
+            <View style={styles.typeRow}>
+              {ORIENTATION_OPTIONS.map((opt) => {
+                const active = (store.orientation || 'auto') === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[styles.typeChip, active && styles.typeChipActive, { flexDirection: 'row', alignItems: 'center', gap: 6 }]}
+                    onPress={() => changeOrientation(opt.key)}
+                  >
+                    <Icon name={opt.icon} size={15} color={active ? Colors.accent : Colors.textSecondary} />
+                    <Text style={[styles.typeChipText, active && styles.typeChipTextActive]}>{opt.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={styles.hint}>
+              Choose Portrait, Landscape, or Auto to follow your device rotation (great for tablets & stands).
+            </Text>
+          </View>
+        </SettingSection>
+
         {/* Store details */}
         <SettingSection icon="storefront-outline" title="Store Details & Currency">
           <View style={styles.printerForm}>
+            <Text style={styles.formLabel}>Company Logo (printed at the top of bills)</Text>
+            {store.logo ? (
+              <Image source={{ uri: `data:image/png;base64,${store.logo}` }} style={styles.logoPreview} resizeMode="contain" />
+            ) : null}
+            <View style={styles.typeRow}>
+              <TouchableOpacity style={styles.typeChip} onPress={chooseLogo}>
+                <Text style={styles.typeChipText}>{store.logo ? 'Change Logo' : 'Add Logo'}</Text>
+              </TouchableOpacity>
+              {store.logo ? (
+                <TouchableOpacity style={styles.typeChip} onPress={() => saveLogo('')}>
+                  <Text style={styles.typeChipText}>Remove Logo</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
             {field('Store Name', 'store_name', { placeholder: 'e.g. Maria Super' })}
             {field('Address', 'address', { placeholder: 'Optional' })}
             {field('Phone', 'phone', { placeholder: 'Optional', keyboardType: 'phone-pad' })}
@@ -278,9 +360,27 @@ export default function SettingsScreen() {
                 onPress={pickPrinter}
               />
             ) : (
-              <Text style={styles.hint}>
-                On Android, pick your printer in the print dialog (Bluetooth/Wi-Fi printers need their print-service app installed).
-              </Text>
+              <>
+                <SettingRow
+                  label="Bluetooth printer"
+                  value={printerConfig?.btName || 'Not set (uses print dialog)'}
+                  onPress={loadBtDevices}
+                />
+                {btLoading ? <ActivityIndicator color={Colors.accent} style={{ marginVertical: Spacing.sm }} /> : null}
+                {btDevices?.map((d) => (
+                  <SettingRow key={d.address} label={d.name} value={d.address} onPress={() => chooseBtDevice(d)} />
+                ))}
+                {printerConfig?.btAddress ? (
+                  <SettingRow
+                    label="Remove Bluetooth printer"
+                    value=""
+                    onPress={async () => setPrinterConfig(await printerService.clearBluetoothPrinter())}
+                  />
+                ) : null}
+                <Text style={styles.hint}>
+                  Pair the printer in Android Settings first, then tap above to choose it. Without one, the system print dialog is used.
+                </Text>
+              </>
             )}
 
             <TouchableOpacity
@@ -358,7 +458,7 @@ const styles = StyleSheet.create({
     shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.15, shadowRadius: 4,
   },
   headerTitle: { fontSize: FontSizes.lg, fontWeight: '700', color: Colors.textOnAccent },
-  content: { padding: Spacing.md, paddingBottom: 40 },
+  content: { padding: Spacing.md, paddingBottom: 40, width: '100%', maxWidth: 680, alignSelf: 'center' },
 
   userCard: {
     backgroundColor: Colors.primary, borderRadius: Radius.lg,
@@ -403,6 +503,7 @@ const styles = StyleSheet.create({
   },
   testBtnText: { color: Colors.accent, fontWeight: '700', fontSize: FontSizes.sm },
 
+  logoPreview: { width: '100%', height: 90, marginBottom: Spacing.sm },
   printerForm: { padding: Spacing.md, borderTopWidth: 1, borderTopColor: Colors.border },
   formLabel: { fontSize: FontSizes.sm, fontWeight: '600', color: Colors.textSecondary, marginBottom: 6, marginTop: Spacing.sm },
   formInput: {

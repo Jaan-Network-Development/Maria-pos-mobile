@@ -11,10 +11,12 @@ import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
 import Icon from '../../../src/components/Icon';
+import { useResponsive } from '../../../src/utils/responsive';
 
 const FILTERS = ['All', 'Today', 'Refunded'];
 
 export default function SalesHistoryScreen() {
+  const { isWide } = useResponsive();
   const [sales, setSales] = useState([]);
   const [search, setSearch] = useState('');
   const [activeFilter, setActiveFilter] = useState('All');
@@ -71,7 +73,8 @@ export default function SalesHistoryScreen() {
     const init = {};
     (selectedSale.items || []).forEach((l) => { init[l.id] = outstanding(selectedSale, l); });
     setRefundQty(init);
-    openOver(() => setRefundModalVisible(true));
+    if (isWide) setRefundModalVisible(true);
+    else openOver(() => setRefundModalVisible(true));
   };
 
   const isRefundable = (sale) => sale.status !== 'refunded';
@@ -126,6 +129,87 @@ export default function SalesHistoryScreen() {
     }
   };
 
+  const renderReceiptDetail = (sale, embedded = false) => (
+    <View style={embedded ? styles.detailPaneCard : styles.modalCard}>
+      <View style={styles.modalHeader}>
+        <View>
+          <Text style={styles.modalTitle}>{sale.receipt_no}</Text>
+          <Text style={styles.modalSub}>{new Date(sale.created_at).toLocaleString()}</Text>
+        </View>
+        {!embedded && (
+          <TouchableOpacity onPress={() => setSelectedSale(null)}>
+            <Icon name="close" size={24} color={Colors.textSecondary} />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <ScrollView style={styles.modalScroll}>
+        <View style={styles.receiptSection}>
+          <Text style={styles.receiptLabel}>Cashier: <Text style={styles.receiptVal}>{sale.cashier || 'Admin'}</Text></Text>
+          <Text style={styles.receiptLabel}>Payment: <Text style={styles.receiptVal}>{sale.payment_method}</Text></Text>
+          {(sale.status === 'refunded' || sale.status === 'partially_refunded') && (
+            <Text style={[styles.receiptLabel, { color: Colors.danger, fontWeight: '700' }]}>
+              {sale.status === 'refunded' ? 'Status: REFUNDED' : 'Status: PARTIALLY RETURNED'}
+              {' '}({money((sale.refunded_amount || 0), 2)} • {sale.refund_reason || 'Return'})
+            </Text>
+          )}
+        </View>
+
+        {/* Items Table */}
+        <View style={styles.itemsTable}>
+          <Text style={styles.tableHead}>ITEMS</Text>
+          {(sale.items || []).map((i, idx) => (
+            <View key={idx} style={styles.itemRow}>
+              <Text style={styles.itemName} numberOfLines={1}>{i.name}</Text>
+              <Text style={styles.itemQty}>
+                {i.qty}x{((sale.refunded_qty || {})[i.id] || 0) > 0 ? ` (-${sale.refunded_qty[i.id]})` : ''}
+              </Text>
+              <Text style={styles.itemPrice}>{money(lineNet(i), 2)}</Text>
+            </View>
+          ))}
+        </View>
+
+        {/* Totals */}
+        <View style={styles.totalsBox}>
+          <View style={styles.totalRow}>
+            <Text style={styles.totalLabel}>Subtotal</Text>
+            <Text style={styles.totalVal}>{money(parseFloat(sale.subtotal || sale.total), 2)}</Text>
+          </View>
+          {sale.discount > 0 && (
+            <View style={styles.totalRow}>
+              <Text style={styles.totalLabel}>Discount</Text>
+              <Text style={[styles.totalVal, { color: Colors.danger }]}>-{money(parseFloat(sale.discount), 2)}</Text>
+            </View>
+          )}
+          <View style={[styles.totalRow, styles.grandTotalRow]}>
+            <Text style={styles.grandTotalLabel}>TOTAL</Text>
+            <Text style={styles.grandTotalVal}>{money(parseFloat(sale.total), 2)}</Text>
+          </View>
+        </View>
+      </ScrollView>
+
+      {/* Action Buttons */}
+      <View style={styles.modalActions}>
+        <TouchableOpacity
+          style={[styles.actionBtn, styles.reprintBtn, printing && { opacity: 0.6 }]}
+          onPress={() => handleReprint(sale)}
+          disabled={printing}
+        >
+          <Text style={styles.reprintBtnText}><Icon name="print-outline" size={16} color={Colors.textOnAccent} /> Re-Print</Text>
+        </TouchableOpacity>
+
+        {isRefundable(sale) && (
+          <TouchableOpacity
+            style={[styles.actionBtn, styles.refundBtn]}
+            onPress={openRefund}
+          >
+            <Text style={styles.refundBtnText}><Icon name="return-up-back-outline" size={16} color={Colors.danger} /> Return / Void</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
+  );
+
   return (
     <Screen>
       <StatusBar style="light" />
@@ -162,7 +246,7 @@ export default function SalesHistoryScreen() {
         </View>
       </View>
 
-      {/* List */}
+      {/* List + Tablet Detail Split */}
       {loading ? (
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color={Colors.accent} />
@@ -179,135 +263,79 @@ export default function SalesHistoryScreen() {
           </Text>
         </View>
       ) : (
-        <FlatList
-          data={sales}
-          keyExtractor={(item) => item.id || item.receipt_no}
-          contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => {
-            const isRefunded = item.status === 'refunded';
-            const isPartial = item.status === 'partially_refunded';
-            const payColor = getPaymentBadgeColor(item.payment_method);
-            const dateStr = item.created_at ? new Date(item.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '—';
+        <View style={[styles.body, isWide && styles.bodyWide]}>
+          <FlatList
+            data={sales}
+            keyExtractor={(item) => item.id || item.receipt_no}
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.listContent}
+            renderItem={({ item }) => {
+              const isRefunded = item.status === 'refunded';
+              const isPartial = item.status === 'partially_refunded';
+              const payColor = getPaymentBadgeColor(item.payment_method);
+              const dateStr = item.created_at ? new Date(item.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '—';
+              const isSelected = isWide && selectedSale?.id === item.id;
 
-            return (
-              <TouchableOpacity
-                style={[styles.saleCard, isRefunded && styles.saleCardRefunded]}
-                onPress={() => setSelectedSale(item)}
-                activeOpacity={0.8}
-              >
-                <View style={styles.cardTop}>
-                  <View>
-                    <Text style={styles.receiptNo}>{item.receipt_no}</Text>
-                    <Text style={styles.dateText}>{dateStr} • {item.cashier || 'Cashier'}</Text>
+              return (
+                <TouchableOpacity
+                  style={[styles.saleCard, isRefunded && styles.saleCardRefunded, isSelected && styles.saleCardSelected]}
+                  onPress={() => setSelectedSale(item)}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.cardTop}>
+                    <View>
+                      <Text style={styles.receiptNo}>{item.receipt_no}</Text>
+                      <Text style={styles.dateText}>{dateStr} • {item.cashier || 'Cashier'}</Text>
+                    </View>
+                    <Text style={[styles.saleTotal, isRefunded && { textDecorationLine: 'line-through', color: Colors.textDisabled }]}>
+                      {money(parseFloat(item.total), 2)}
+                    </Text>
                   </View>
-                  <Text style={[styles.saleTotal, isRefunded && { textDecorationLine: 'line-through', color: Colors.textDisabled }]}>
-                    {money(parseFloat(item.total), 2)}
+
+                  <View style={styles.cardBottom}>
+                    <View style={{ flex: 1 }} />
+                    <View style={styles.badgeRow}>
+                      <View style={[styles.badge, { backgroundColor: payColor + '20', borderColor: payColor }]}>
+                        <Text style={[styles.badgeText, { color: payColor }]}>{item.payment_method}</Text>
+                      </View>
+                      {isRefunded || isPartial ? (
+                        <View style={[styles.badge, { backgroundColor: Colors.danger + '20', borderColor: Colors.danger }]}>
+                          <Text style={[styles.badgeText, { color: Colors.danger }]}>{isPartial ? 'PARTIAL RETURN' : 'REFUNDED'}</Text>
+                        </View>
+                      ) : (
+                        <View style={[styles.badge, { backgroundColor: Colors.success + '20', borderColor: Colors.success }]}>
+                          <Text style={[styles.badgeText, { color: Colors.success }]}>Completed</Text>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              );
+            }}
+          />
+
+          {isWide && (
+            <View style={styles.detailPane}>
+              {selectedSale ? (
+                renderReceiptDetail(selectedSale, true)
+              ) : (
+                <View style={styles.detailEmpty}>
+                  <Icon name="receipt-outline" size={44} color={Colors.textDisabled} />
+                  <Text style={{ color: Colors.textDisabled, marginTop: Spacing.sm, fontWeight: '600' }}>
+                    Select a sale to view receipt
                   </Text>
                 </View>
-
-                <View style={styles.cardBottom}>
-                  <View style={{ flex: 1 }} />
-                  <View style={styles.badgeRow}>
-                    <View style={[styles.badge, { backgroundColor: payColor + '20', borderColor: payColor }]}>
-                      <Text style={[styles.badgeText, { color: payColor }]}>{item.payment_method}</Text>
-                    </View>
-                    {isRefunded || isPartial ? (
-                      <View style={[styles.badge, { backgroundColor: Colors.danger + '20', borderColor: Colors.danger }]}>
-                        <Text style={[styles.badgeText, { color: Colors.danger }]}>{isPartial ? 'PARTIAL RETURN' : 'REFUNDED'}</Text>
-                      </View>
-                    ) : (
-                      <View style={[styles.badge, { backgroundColor: Colors.success + '20', borderColor: Colors.success }]}>
-                        <Text style={[styles.badgeText, { color: Colors.success }]}>Completed</Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-              </TouchableOpacity>
-            );
-          }}
-        />
+              )}
+            </View>
+          )}
+        </View>
       )}
 
-      {/* Sale Detail / Receipt Modal */}
-      {selectedSale && (
+      {/* Phone: Sale Detail / Receipt Modal */}
+      {!isWide && selectedSale && (
         <Modal visible={!detailHidden && !refundModalVisible} onDismiss={runPending} transparent animationType="slide">
           <View style={styles.modalOverlay}>
-            <View style={styles.modalCard}>
-              <View style={styles.modalHeader}>
-                <View>
-                  <Text style={styles.modalTitle}>{selectedSale.receipt_no}</Text>
-                  <Text style={styles.modalSub}>{new Date(selectedSale.created_at).toLocaleString()}</Text>
-                </View>
-                <TouchableOpacity onPress={() => setSelectedSale(null)}>
-                  <Icon name="close" size={24} color={Colors.textSecondary} />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView style={styles.modalScroll}>
-                <View style={styles.receiptSection}>
-                  <Text style={styles.receiptLabel}>Cashier: <Text style={styles.receiptVal}>{selectedSale.cashier || 'Admin'}</Text></Text>
-                  <Text style={styles.receiptLabel}>Payment: <Text style={styles.receiptVal}>{selectedSale.payment_method}</Text></Text>
-                  {(selectedSale.status === 'refunded' || selectedSale.status === 'partially_refunded') && (
-                    <Text style={[styles.receiptLabel, { color: Colors.danger, fontWeight: '700' }]}>
-                      {selectedSale.status === 'refunded' ? 'Status: REFUNDED' : 'Status: PARTIALLY RETURNED'}
-                      {' '}({money((selectedSale.refunded_amount || 0), 2)} • {selectedSale.refund_reason || 'Return'})
-                    </Text>
-                  )}
-                </View>
-
-                {/* Items Table */}
-                <View style={styles.itemsTable}>
-                  <Text style={styles.tableHead}>ITEMS</Text>
-                  {(selectedSale.items || []).map((i, idx) => (
-                    <View key={idx} style={styles.itemRow}>
-                      <Text style={styles.itemName} numberOfLines={1}>{i.name}</Text>
-                      <Text style={styles.itemQty}>
-                        {i.qty}x{((selectedSale.refunded_qty || {})[i.id] || 0) > 0 ? ` (-${selectedSale.refunded_qty[i.id]})` : ''}
-                      </Text>
-                      <Text style={styles.itemPrice}>{money(lineNet(i), 2)}</Text>
-                    </View>
-                  ))}
-                </View>
-
-                {/* Totals */}
-                <View style={styles.totalsBox}>
-                  <View style={styles.totalRow}>
-                    <Text style={styles.totalLabel}>Subtotal</Text>
-                    <Text style={styles.totalVal}>{money(parseFloat(selectedSale.subtotal || selectedSale.total), 2)}</Text>
-                  </View>
-                  {selectedSale.discount > 0 && (
-                    <View style={styles.totalRow}>
-                      <Text style={styles.totalLabel}>Discount</Text>
-                      <Text style={[styles.totalVal, { color: Colors.danger }]}>-{money(parseFloat(selectedSale.discount), 2)}</Text>
-                    </View>
-                  )}
-                  <View style={[styles.totalRow, styles.grandTotalRow]}>
-                    <Text style={styles.grandTotalLabel}>TOTAL</Text>
-                    <Text style={styles.grandTotalVal}>{money(parseFloat(selectedSale.total), 2)}</Text>
-                  </View>
-                </View>
-              </ScrollView>
-
-              {/* Action Buttons */}
-              <View style={styles.modalActions}>
-                <TouchableOpacity
-                  style={[styles.actionBtn, styles.reprintBtn, printing && { opacity: 0.6 }]}
-                  onPress={() => handleReprint(selectedSale)}
-                  disabled={printing}
-                >
-                  <Text style={styles.reprintBtnText}><Icon name="print-outline" size={16} color={Colors.textOnAccent} /> Re-Print</Text>
-                </TouchableOpacity>
-
-                {isRefundable(selectedSale) && (
-                  <TouchableOpacity
-                    style={[styles.actionBtn, styles.refundBtn]}
-                    onPress={openRefund}
-                  >
-                    <Text style={styles.refundBtnText}><Icon name="return-up-back-outline" size={16} color={Colors.danger} /> Return / Void</Text>
-                  </TouchableOpacity>
-                )}
-              </View>
-            </View>
+            {renderReceiptDetail(selectedSale, false)}
           </View>
         </Modal>
       )}
@@ -421,6 +449,18 @@ const styles = StyleSheet.create({
   chipText: { fontSize: FontSizes.xs, fontWeight: '600', color: Colors.textSecondary },
   chipTextActive: { color: Colors.accent, fontWeight: '700' },
 
+  body: { flex: 1 },
+  bodyWide: { flexDirection: 'row' },
+  detailPane: {
+    flex: 1,
+    maxWidth: 460,
+    backgroundColor: Colors.primary,
+    borderLeftWidth: 1,
+    borderLeftColor: Colors.border,
+  },
+  detailPaneCard: { flex: 1, padding: Spacing.lg },
+  detailEmpty: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: Spacing.xl },
+
   listContent: { padding: Spacing.md, gap: Spacing.sm },
   centerBox: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: Spacing.xl },
 
@@ -431,6 +471,7 @@ const styles = StyleSheet.create({
     elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 3,
   },
   saleCardRefunded: { opacity: 0.75, backgroundColor: '#fff5f5' },
+  saleCardSelected: { borderColor: Colors.accent, borderWidth: 1.5, backgroundColor: '#fffafa' },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   receiptNo: { fontSize: FontSizes.md, fontWeight: '800', color: Colors.textPrimary },
   dateText: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2 },

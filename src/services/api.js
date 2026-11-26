@@ -55,8 +55,10 @@ export const DEFAULT_SETTINGS = {
   address: '',
   phone: '',
   footer: 'Thank you!',
+  logo: '', // base64 PNG printed at the top of bills
   auto_print: true,
   currency: 'Rs.',
+  orientation: 'auto', // 'auto' | 'portrait' | 'landscape'
 };
 
 export const settingsApi = {
