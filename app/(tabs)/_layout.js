@@ -1,16 +1,28 @@
 import { Tabs } from 'expo-router';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '../../src/theme/colors';
 import Icon from '../../src/components/Icon';
 import { useResponsive } from '../../src/utils/responsive';
 
-function TabIcon({ name, focused, size = 22 }) {
+function TabIcon({ name, focused, size = 19 }) {
   return (
-    <Icon
-      name={focused ? name : `${name}-outline`}
-      size={focused ? size + 2 : size}
-      color={focused ? Colors.accent : Colors.textDisabled}
-    />
+    <View
+      style={{
+        minWidth: 44,
+        height: 26,
+        borderRadius: 13,
+        backgroundColor: focused ? Colors.accentLight : 'transparent',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <Icon
+        name={focused ? name : `${name}-outline`}
+        size={size}
+        color={focused ? Colors.accent : Colors.textDisabled}
+      />
+    </View>
   );
 }
 
@@ -20,7 +32,7 @@ export default function TabsLayout() {
   const { bottom } = useSafeAreaInsets();
   const { isTablet, isLandscape } = useResponsive();
   const useWideTabs = isTablet || isLandscape;
-  const barHeight = (isLandscape && !isTablet ? 48 : 60) + bottom;
+  const barHeight = (isLandscape && !isTablet ? 54 : 66) + bottom;
 
   return (
     <Tabs
@@ -29,6 +41,13 @@ export default function TabsLayout() {
         tabBarActiveTintColor: Colors.accent,
         tabBarInactiveTintColor: Colors.textDisabled,
         tabBarLabelPosition: useWideTabs ? 'beside-icon' : 'below-icon',
+        tabBarIconStyle: {
+          width: 44,
+          height: 26,
+        },
+        tabBarItemStyle: {
+          paddingVertical: 4,
+        },
         tabBarStyle: {
           backgroundColor: Colors.primary,
           borderTopColor: Colors.border,
@@ -36,16 +55,16 @@ export default function TabsLayout() {
           height: barHeight,
           paddingBottom: (isLandscape && !isTablet ? 4 : 6) + bottom,
           paddingTop: 4,
-          elevation: 12,
+          elevation: 8,
           shadowColor: '#000',
-          shadowOffset: { width: 0, height: -3 },
-          shadowOpacity: 0.08,
+          shadowOffset: { width: 0, height: -2 },
+          shadowOpacity: 0.05,
           shadowRadius: 8,
         },
         tabBarLabelStyle: {
-          fontSize: useWideTabs ? 12 : 9.5,
+          fontSize: useWideTabs ? 12 : 10,
           fontWeight: '700',
-          marginTop: useWideTabs ? 0 : 1,
+          marginTop: useWideTabs ? 0 : 2,
           marginLeft: useWideTabs ? 6 : 0,
         },
       }}

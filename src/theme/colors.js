@@ -1,37 +1,42 @@
 // MariaPOS Mobile — Brand Theme
-// Matches mariapos/config/settings.py COLORS exactly
+// Derived from the MariaPOS logo: deep crimson (#9b0e17), crisp charcoal (#141414), and clean white surfaces.
 
 export const Colors = {
   primary: '#ffffff',
-  secondary: '#f5f5f5',
-  accent: '#c62828',
-  accentDark: '#8b0000',
-  accentLight: '#ffcdd2',
-  accentSecondary: '#ef5350',
+  secondary: '#f6f6f8',
+  surfaceMuted: '#f0f1f4',
+  accent: '#9b0e17',
+  accentDark: '#72080f',
+  accentLight: '#fce8ea',
+  accentSecondary: '#c41c27',
 
-  textPrimary: '#1a1a1a',
-  textSecondary: '#424242',
-  textDisabled: '#757575',
+  textPrimary: '#141414',
+  textSecondary: '#52525b',
+  textDisabled: '#8e8e93',
   textOnAccent: '#ffffff',
 
-  border: '#e0e0e0',
-  inputBg: '#ffffff',
-  inputBorder: '#bdbdbd',
-  buttonBg: '#f5f5f5',
+  border: '#e5e7eb',
+  inputBg: '#f9fafb',
+  inputBorder: '#d1d5db',
+  buttonBg: '#f3f4f6',
 
-  tableHeader: '#c62828',
+  tableHeader: '#9b0e17',
   tableRowAlt: '#fafafa',
-  tableSelected: '#ffcdd2',
+  tableSelected: '#fce8ea',
 
-  success: '#2e7d32',
-  warning: '#f9a825',
-  danger: '#d32f2f',
-  info: '#1565c0',
-  lowStockBg: '#fff3e0',
+  success: '#15803d',
+  successLight: '#dcfce7',
+  warning: '#b45309',
+  warningLight: '#fef3c7',
+  danger: '#b91c1c',
+  dangerLight: '#fee2e2',
+  info: '#1d4ed8',
+  infoLight: '#dbeafe',
+  lowStockBg: '#fef3c7',
 
   sidebarBg: '#fafafa',
-  sidebarActive: '#c62828',
-  sidebarHover: '#ffebee',
+  sidebarActive: '#9b0e17',
+  sidebarHover: '#fce8ea',
 };
 
 export const FontSizes = {
@@ -54,8 +59,8 @@ export const Spacing = {
 };
 
 export const Radius = {
-  sm: 6,
-  md: 10,
-  lg: 16,
+  sm: 8,
+  md: 12,
+  lg: 18,
   full: 999,
 };

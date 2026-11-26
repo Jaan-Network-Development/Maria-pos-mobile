@@ -10,6 +10,7 @@ import { lineNet, money } from '../../../src/utils/format';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
+import AppHeader from '../../../src/components/AppHeader';
 import Icon from '../../../src/components/Icon';
 import { useResponsive } from '../../../src/utils/responsive';
 
@@ -195,7 +196,8 @@ export default function SalesHistoryScreen() {
           onPress={() => handleReprint(sale)}
           disabled={printing}
         >
-          <Text style={styles.reprintBtnText}><Icon name="print-outline" size={16} color={Colors.textOnAccent} /> Re-Print</Text>
+          <Icon name="print-outline" size={16} color={Colors.textOnAccent} />
+          <Text style={styles.reprintBtnText}>Re-Print</Text>
         </TouchableOpacity>
 
         {isRefundable(sale) && (
@@ -203,7 +205,8 @@ export default function SalesHistoryScreen() {
             style={[styles.actionBtn, styles.refundBtn]}
             onPress={openRefund}
           >
-            <Text style={styles.refundBtnText}><Icon name="return-up-back-outline" size={16} color={Colors.danger} /> Return / Void</Text>
+            <Icon name="return-up-back-outline" size={16} color={Colors.danger} />
+            <Text style={styles.refundBtnText}>Return / Void</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -212,25 +215,30 @@ export default function SalesHistoryScreen() {
 
   return (
     <Screen>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
 
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}><Icon name="list-outline" size={18} color={Colors.textOnAccent} /> Sales History & Receipts</Text>
-        <TouchableOpacity onPress={fetchSales} style={styles.refreshBtn}>
-          <Icon name="refresh-outline" size={22} color={Colors.textOnAccent} />
-        </TouchableOpacity>
-      </View>
+      <AppHeader
+        icon="list-outline"
+        title="Sales History"
+        right={
+          <TouchableOpacity onPress={fetchSales} style={styles.refreshBtn}>
+            <Icon name="refresh-outline" size={20} color={Colors.accent} />
+          </TouchableOpacity>
+        }
+      />
 
       {/* Search & Filter */}
       <View style={styles.filterBar}>
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Search receipt # or payment..."
-          placeholderTextColor={Colors.textDisabled}
-          value={search}
-          onChangeText={setSearch}
-        />
+        <View style={styles.searchWrap}>
+          <Icon name="search-outline" size={18} color={Colors.textDisabled} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Search receipt # or payment..."
+            placeholderTextColor={Colors.textDisabled}
+            value={search}
+            onChangeText={setSearch}
+          />
+        </View>
         <View style={styles.chipRow}>
           {FILTERS.map((f) => (
             <TouchableOpacity
@@ -426,17 +434,31 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   headerTitle: { fontSize: FontSizes.lg, fontWeight: '700', color: Colors.textOnAccent },
-  refreshBtn: { padding: Spacing.xs },
+  refreshBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.surfaceMuted,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
 
   filterBar: {
     backgroundColor: Colors.primary,
     padding: Spacing.md,
     borderBottomWidth: 1, borderBottomColor: Colors.border,
   },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.inputBg,
+    borderWidth: 1, borderColor: Colors.border,
+    borderRadius: Radius.md, paddingHorizontal: Spacing.md,
+  },
   searchInput: {
-    backgroundColor: Colors.secondary,
-    borderWidth: 1, borderColor: Colors.inputBorder,
-    borderRadius: Radius.md, paddingHorizontal: Spacing.md, paddingVertical: 10,
+    flex: 1,
+    paddingVertical: 10,
     fontSize: FontSizes.sm, color: Colors.textPrimary,
   },
   chipRow: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm },
@@ -526,7 +548,7 @@ const styles = StyleSheet.create({
   grandTotalVal: { fontSize: FontSizes.lg, fontWeight: '900', color: Colors.accent },
 
   modalActions: { flexDirection: 'row', gap: Spacing.sm, paddingTop: Spacing.md, borderTopWidth: 1, borderTopColor: Colors.border },
-  actionBtn: { flex: 1, paddingVertical: 12, borderRadius: Radius.md, alignItems: 'center' },
+  actionBtn: { flex: 1, paddingVertical: 12, borderRadius: Radius.md, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center' },
   reprintBtn: { backgroundColor: Colors.accent },
   reprintBtnText: { color: Colors.textOnAccent, fontWeight: '700', fontSize: FontSizes.sm },
   refundBtn: { backgroundColor: Colors.danger + '15', borderWidth: 1, borderColor: Colors.danger },

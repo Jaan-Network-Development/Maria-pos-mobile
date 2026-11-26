@@ -10,6 +10,7 @@ import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { localDateKey, money, getCurrency } from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
+import AppHeader from '../../../src/components/AppHeader';
 import { LineChart } from 'react-native-chart-kit';
 import Icon from '../../../src/components/Icon';
 import { useResponsive } from '../../../src/utils/responsive';
@@ -19,7 +20,9 @@ const RANGES = ['Today', 'This Week', 'This Month', 'Custom'];
 function MetricCard({ icon, label, value, color = Colors.accent, sub, style }) {
   return (
     <View style={[styles.metricCard, style]}>
-      <Icon name={icon} size={24} color={color} style={styles.metricIcon} />
+      <View style={[styles.metricIconBadge, { backgroundColor: color + '16' }]}>
+        <Icon name={icon} size={20} color={color} />
+      </View>
       <Text style={[styles.metricValue, { color }]}>{value}</Text>
       <Text style={styles.metricLabel}>{label}</Text>
       {sub && <Text style={styles.metricSub}>{sub}</Text>}
@@ -89,7 +92,7 @@ export default function ReportsScreen() {
   const chartConfig = {
     backgroundGradientFrom: Colors.primary,
     backgroundGradientTo: Colors.primary,
-    color: (opacity = 1) => `rgba(198, 40, 40, ${opacity})`,
+    color: (opacity = 1) => `rgba(155, 14, 23, ${opacity})`,
     strokeWidth: 2.5,
     barPercentage: 0.6,
     decimalPlaces: 0,
@@ -103,19 +106,22 @@ export default function ReportsScreen() {
 
   return (
     <Screen>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
 
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}><Icon name="bar-chart-outline" size={18} color={Colors.textOnAccent} /> Reports</Text>
-        <View style={{ flexDirection: 'row', gap: Spacing.lg }}>
-          <TouchableOpacity onPress={printSummary} disabled={printing || !data}>
-            <Icon name="print-outline" size={22} color={Colors.textOnAccent} style={{ opacity: printing ? 0.5 : 1 }} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={fetchReports}>
-            <Icon name="refresh-outline" size={22} color={Colors.textOnAccent} />
-          </TouchableOpacity>
-        </View>
-      </View>
+      <AppHeader
+        icon="bar-chart-outline"
+        title="Reports"
+        right={
+          <>
+            <TouchableOpacity style={styles.headerActionBtn} onPress={printSummary} disabled={printing || !data}>
+              <Icon name="print-outline" size={20} color={Colors.accent} style={{ opacity: printing || !data ? 0.4 : 1 }} />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.headerActionBtn} onPress={fetchReports}>
+              <Icon name="refresh-outline" size={20} color={Colors.accent} />
+            </TouchableOpacity>
+          </>
+        }
+      />
 
       {/* Range Selector */}
       <View style={styles.rangeBar}>
@@ -296,7 +302,22 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: Colors.border,
     elevation: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 2,
   },
-  metricIcon: { marginBottom: 4 },
+  headerActionBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.surfaceMuted,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  metricIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
   metricValue: { fontSize: FontSizes.xl, fontWeight: '900', textAlign: 'center' },
   metricLabel: { fontSize: FontSizes.xs, color: Colors.textSecondary, fontWeight: '500', marginTop: 2 },
   metricSub: { fontSize: 10, color: Colors.textDisabled, marginTop: 2 },

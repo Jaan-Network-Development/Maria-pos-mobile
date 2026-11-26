@@ -10,6 +10,7 @@ import { money, getCurrency } from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
 import Screen from '../../../src/components/Screen';
+import AppHeader from '../../../src/components/AppHeader';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
 import Icon from '../../../src/components/Icon';
 import { useResponsive } from '../../../src/utils/responsive';
@@ -343,14 +344,18 @@ export default function InventoryScreen() {
 
   return (
     <Screen>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
 
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}><Icon name="cube-outline" size={18} color={Colors.textOnAccent} /> Inventory</Text>
-        <TouchableOpacity style={styles.addBtn} onPress={openAdd}>
-          <Text style={styles.addBtnText}>+ Add</Text>
-        </TouchableOpacity>
-      </View>
+      <AppHeader
+        icon="cube-outline"
+        title="Inventory"
+        right={
+          <TouchableOpacity style={styles.addBtn} onPress={openAdd}>
+            <Icon name="add" size={16} color={Colors.textOnAccent} />
+            <Text style={styles.addBtnText}>Add</Text>
+          </TouchableOpacity>
+        }
+      />
 
       {/* Summary Cards */}
       <View style={styles.summaryRow}>
@@ -369,14 +374,17 @@ export default function InventoryScreen() {
       </View>
 
       {/* Search */}
-      <TextInput
-        style={styles.search}
-        placeholder="Search products..."
-        placeholderTextColor={Colors.textDisabled}
-        value={search}
-        onChangeText={setSearch}
-        clearButtonMode="always"
-      />
+      <View style={styles.searchWrap}>
+        <Icon name="search-outline" size={18} color={Colors.textDisabled} />
+        <TextInput
+          style={styles.search}
+          placeholder="Search products..."
+          placeholderTextColor={Colors.textDisabled}
+          value={search}
+          onChangeText={setSearch}
+          clearButtonMode="always"
+        />
+      </View>
 
       {/* Category Filter */}
       <View style={styles.catBar}>
@@ -460,33 +468,40 @@ const styles = StyleSheet.create({
   },
   headerTitle: { fontSize: FontSizes.lg, fontWeight: '700', color: Colors.textOnAccent },
   addBtn: {
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    backgroundColor: Colors.accent,
     borderRadius: Radius.full,
     paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.xs,
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)',
+    paddingVertical: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
-  addBtnText: { color: Colors.textOnAccent, fontWeight: '700', fontSize: FontSizes.sm },
+  addBtnText: { color: Colors.textOnAccent, fontWeight: '700', fontSize: FontSizes.xs },
 
   summaryRow: { flexDirection: 'row', gap: Spacing.sm, padding: Spacing.md },
   summaryCard: {
     flex: 1, backgroundColor: Colors.primary, borderRadius: Radius.md, padding: Spacing.md,
-    alignItems: 'center', borderWidth: 1.5, borderColor: Colors.border,
+    alignItems: 'center', borderWidth: 1, borderColor: Colors.border,
     elevation: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 2,
   },
   summaryNum: { fontSize: FontSizes.xxl, fontWeight: '900', color: Colors.accent },
-  summaryLabel: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2, fontWeight: '500' },
+  summaryLabel: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2, fontWeight: '600' },
 
-  search: {
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
     backgroundColor: Colors.primary,
     borderWidth: 1, borderColor: Colors.border,
     borderRadius: Radius.md,
     marginHorizontal: Spacing.md,
     paddingHorizontal: Spacing.md,
+  },
+  search: {
+    flex: 1,
     paddingVertical: Platform.OS === 'ios' ? 12 : 10,
     fontSize: FontSizes.md,
     color: Colors.textPrimary,
-    elevation: 1,
   },
   catBar: { height: 52, justifyContent: 'center' },
   catContent: { paddingHorizontal: Spacing.md, gap: Spacing.sm, alignItems: 'center' },

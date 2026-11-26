@@ -16,6 +16,7 @@ import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Screen from '../../../src/components/Screen';
+import AppHeader from '../../../src/components/AppHeader';
 import Icon from '../../../src/components/Icon';
 import { useResponsive } from '../../../src/utils/responsive';
 
@@ -368,52 +369,61 @@ Change: ${money(change, 2)}` : ''),
         disabled={items.length === 0}
         activeOpacity={0.85}
       >
-        <Text style={styles.checkoutBtnText}>Checkout <Icon name="arrow-forward" size={16} color={Colors.textOnAccent} /></Text>
+        <Text style={styles.checkoutBtnText}>Checkout</Text>
+        <Icon name="arrow-forward" size={18} color={Colors.textOnAccent} />
       </TouchableOpacity>
     </View>
   );
 
   return (
     <Screen>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
 
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}><Icon name="receipt-outline" size={18} color={Colors.textOnAccent} /> POS Billing</Text>
-        <View style={{ flexDirection: 'row', gap: Spacing.xs, alignItems: 'center' }}>
-          {parkedCarts.length > 0 && (
-            <TouchableOpacity style={styles.parkedBadge} onPress={() => setParkedModal(true)}>
-              <Text style={styles.parkedBadgeText}><Icon name="folder-open-outline" size={14} color={Colors.textOnAccent} /> Parked ({parkedCarts.length})</Text>
-            </TouchableOpacity>
-          )}
-          <TouchableOpacity
-            style={styles.parkedBadge}
-            onPress={() => { setScanHint(''); setScannerOpen(true); }}
-          >
-            <Text style={styles.parkedBadgeText}><Icon name="barcode-outline" size={14} color={Colors.textOnAccent} /> Scan</Text>
-          </TouchableOpacity>
-          {!showSideCart && (
+      <AppHeader
+        showLogo
+        title="MariaPOS"
+        right={
+          <>
+            {parkedCarts.length > 0 && (
+              <TouchableOpacity style={styles.parkedBadge} onPress={() => setParkedModal(true)}>
+                <Icon name="folder-open-outline" size={14} color={Colors.warning} />
+                <Text style={styles.parkedBadgeText}>Parked ({parkedCarts.length})</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
-              style={styles.cartBadge}
-              onPress={() => setCartVisible(true)}
+              style={styles.scanHeaderBtn}
+              onPress={() => { setScanHint(''); setScannerOpen(true); }}
             >
-              <Text style={styles.cartBadgeText}>Cart ({itemCount})</Text>
+              <Icon name="barcode-outline" size={16} color={Colors.textPrimary} />
+              <Text style={styles.scanHeaderText}>Scan</Text>
             </TouchableOpacity>
-          )}
-        </View>
-      </View>
+            {!showSideCart && (
+              <TouchableOpacity
+                style={styles.cartBadge}
+                onPress={() => setCartVisible(true)}
+              >
+                <Icon name="cart-outline" size={15} color={Colors.textOnAccent} />
+                <Text style={styles.cartBadgeText}>{itemCount}</Text>
+              </TouchableOpacity>
+            )}
+          </>
+        }
+      />
 
       <View style={[styles.body, showSideCart && styles.bodyTablet]}>
         {/* Product Grid */}
         <View style={[styles.productsPane, showSideCart && styles.productsPaneTablet]}>
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search products..."
-            placeholderTextColor={Colors.textDisabled}
-            value={search}
-            onChangeText={setSearch}
-            clearButtonMode="always"
-          />
+          <View style={styles.searchWrap}>
+            <Icon name="search-outline" size={18} color={Colors.textDisabled} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search products or SKU..."
+              placeholderTextColor={Colors.textDisabled}
+              value={search}
+              onChangeText={setSearch}
+              clearButtonMode="always"
+            />
+          </View>
 
           {loading ? (
             <ActivityIndicator color={Colors.accent} style={{ marginTop: 40 }} />
@@ -597,34 +607,58 @@ const styles = StyleSheet.create({
   },
   headerTitle: { fontSize: FontSizes.lg, fontWeight: '700', color: Colors.textOnAccent },
   cartBadge: {
-    backgroundColor: Colors.textOnAccent,
+    backgroundColor: Colors.accent,
     borderRadius: Radius.full,
     paddingHorizontal: Spacing.md,
-    paddingVertical: 6,
+    paddingVertical: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
-  cartBadgeText: { color: Colors.accent, fontWeight: '800', fontSize: FontSizes.xs },
+  cartBadgeText: { color: Colors.textOnAccent, fontWeight: '800', fontSize: FontSizes.xs },
   parkedBadge: {
-    backgroundColor: 'rgba(255,255,255,0.25)',
+    backgroundColor: Colors.warningLight,
+    borderWidth: 1,
+    borderColor: Colors.warning + '55',
+    borderRadius: Radius.full,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  parkedBadgeText: { color: Colors.warning, fontWeight: '700', fontSize: FontSizes.xs },
+  scanHeaderBtn: {
+    backgroundColor: Colors.surfaceMuted,
     borderRadius: Radius.full,
     paddingHorizontal: Spacing.md,
-    paddingVertical: 6,
+    paddingVertical: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
-  parkedBadgeText: { color: Colors.textOnAccent, fontWeight: '700', fontSize: FontSizes.xs },
+  scanHeaderText: { color: Colors.textPrimary, fontWeight: '700', fontSize: FontSizes.xs },
 
   body: { flex: 1 },
   bodyTablet: { flexDirection: 'row' },
   productsPane: { flex: 1, padding: Spacing.md },
   productsPaneTablet: { flex: 1.6 },
-  searchInput: {
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
     backgroundColor: Colors.primary,
     borderWidth: 1,
-    borderColor: Colors.inputBorder,
+    borderColor: Colors.border,
     borderRadius: Radius.md,
     paddingHorizontal: Spacing.md,
-    paddingVertical: 10,
+    marginBottom: Spacing.md,
+  },
+  searchInput: {
+    flex: 1,
+    paddingVertical: 11,
     fontSize: FontSizes.sm,
     color: Colors.textPrimary,
-    marginBottom: Spacing.md,
   },
   productGrid: { gap: Spacing.sm },
   emptyText: { textAlign: 'center', color: Colors.textDisabled, marginTop: 40, fontSize: FontSizes.md },
@@ -741,7 +775,10 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.accent,
     borderRadius: Radius.md,
     paddingVertical: 14,
+    flexDirection: 'row',
+    justifyContent: 'center',
     alignItems: 'center',
+    gap: 8,
     marginTop: Spacing.md,
     elevation: 4,
   },

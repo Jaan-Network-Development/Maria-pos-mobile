@@ -10,6 +10,7 @@ import { printerService } from '../../../src/services/printerService';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
+import AppHeader from '../../../src/components/AppHeader';
 import Icon from '../../../src/components/Icon';
 import { pickLogo } from '../../../src/utils/logo';
 import { ORIENTATION_OPTIONS, applyOrientation } from '../../../src/utils/orientation';
@@ -31,7 +32,7 @@ function SettingRow({ label, value, onPress, chevron = true }) {
       <Text style={styles.settingLabel}>{label}</Text>
       <View style={styles.settingRight}>
         {value && <Text style={styles.settingValue}>{value}</Text>}
-        {chevron && <Text style={{ color: Colors.textDisabled, marginLeft: 4 }}>›</Text>}
+        {chevron && <Icon name="chevron-forward" size={16} color={Colors.textDisabled} style={{ marginLeft: 4 }} />}
       </View>
     </TouchableOpacity>
   );
@@ -233,11 +234,9 @@ export default function SettingsScreen() {
 
   return (
     <Screen>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
 
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}><Icon name="settings-outline" size={18} color={Colors.textOnAccent} /> Settings</Text>
-      </View>
+      <AppHeader icon="settings-outline" title="Settings" />
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
 
@@ -388,7 +387,14 @@ export default function SettingsScreen() {
               onPress={testPrint}
               disabled={testPrinting}
             >
-              {testPrinting ? <ActivityIndicator color={Colors.accent} /> : <Text style={styles.testBtnText}><Icon name="print-outline" size={16} color={Colors.accent} /> Send Test Print</Text>}
+              {testPrinting ? (
+                <ActivityIndicator color={Colors.accent} />
+              ) : (
+                <>
+                  <Icon name="print-outline" size={16} color={Colors.accent} />
+                  <Text style={styles.testBtnText}>Send Test Print</Text>
+                </>
+              )}
             </TouchableOpacity>
           </View>
         </SettingSection>
@@ -425,6 +431,13 @@ export default function SettingsScreen() {
 
         {/* About */}
         <SettingSection icon="information-circle-outline" title="About">
+          <View style={styles.aboutLogoWrap}>
+            <Image
+              source={require('../../../assets/logo.png')}
+              style={styles.aboutLogo}
+              resizeMode="contain"
+            />
+          </View>
           <View style={styles.aboutRow}>
             <Text style={styles.aboutLabel}>App</Text>
             <Text style={styles.aboutValue}>MariaPOS Mobile</Text>
@@ -441,7 +454,8 @@ export default function SettingsScreen() {
 
         {/* Logout */}
         <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout} activeOpacity={0.85}>
-          <Text style={styles.logoutBtnText}><Icon name="log-out-outline" size={18} color={Colors.danger} /> Logout</Text>
+          <Icon name="log-out-outline" size={18} color={Colors.danger} />
+          <Text style={styles.logoutBtnText}>Logout</Text>
         </TouchableOpacity>
 
       </ScrollView>
@@ -498,10 +512,21 @@ const styles = StyleSheet.create({
   noPrinter: { margin: Spacing.md, fontSize: FontSizes.sm, color: Colors.textDisabled, fontStyle: 'italic' },
   testBtn: {
     margin: Spacing.md, borderWidth: 1.5, borderColor: Colors.accent,
-    borderRadius: Radius.md, paddingVertical: 10, alignItems: 'center',
+    borderRadius: Radius.md, paddingVertical: 11,
+    flexDirection: 'row', gap: 6, justifyContent: 'center', alignItems: 'center',
     backgroundColor: Colors.accentLight,
   },
   testBtnText: { color: Colors.accent, fontWeight: '700', fontSize: FontSizes.sm },
+  aboutLogoWrap: {
+    alignItems: 'center',
+    paddingVertical: Spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.border,
+  },
+  aboutLogo: {
+    width: 170,
+    height: 76,
+  },
 
   logoPreview: { width: '100%', height: 90, marginBottom: Spacing.sm },
   printerForm: { padding: Spacing.md, borderTopWidth: 1, borderTopColor: Colors.border },
@@ -537,8 +562,10 @@ const styles = StyleSheet.create({
   aboutValue: { fontSize: FontSizes.sm, fontWeight: '600', color: Colors.textPrimary },
 
   logoutBtn: {
-    backgroundColor: '#ffebee', borderWidth: 1.5, borderColor: Colors.danger,
-    borderRadius: Radius.md, paddingVertical: 15, alignItems: 'center', marginTop: Spacing.sm,
+    backgroundColor: Colors.dangerLight, borderWidth: 1.5, borderColor: Colors.danger,
+    borderRadius: Radius.md, paddingVertical: 15,
+    flexDirection: 'row', gap: 8, justifyContent: 'center', alignItems: 'center',
+    marginTop: Spacing.sm,
   },
   logoutBtnText: { color: Colors.danger, fontWeight: '700', fontSize: FontSizes.md },
 });

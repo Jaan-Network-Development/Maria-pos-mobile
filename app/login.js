@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
   ActivityIndicator, KeyboardAvoidingView, Platform,
-  ScrollView, Alert,
+  ScrollView, Alert, Image,
 } from 'react-native';
 import { useAuth } from '../src/context/AuthContext';
 import { settingsApi } from '../src/services/api';
@@ -19,7 +19,9 @@ export default function LoginScreen() {
   const [storeName, setStoreName] = useState('MariaPOS');
 
   useEffect(() => {
-    settingsApi.get().then((s) => setStoreName(s.store_name)).catch(() => {});
+    settingsApi.get().then((s) => {
+      if (s?.store_name) setStoreName(s.store_name);
+    }).catch(() => {});
   }, []);
 
   const handleLogin = async () => {
@@ -43,19 +45,28 @@ export default function LoginScreen() {
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
+      <View style={styles.topAccentBar} />
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
-          <View style={styles.logoCircle}>
-            <Text style={styles.logoText}>{(storeName[0] || 'M').toUpperCase()}</Text>
+          <View style={styles.logoWrap}>
+            <Image
+              source={require('../assets/logo.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
           </View>
-          <Text style={styles.brand}>{storeName}</Text>
-          <Text style={styles.tagline}>Made to Bill</Text>
+          {storeName && storeName !== 'MariaPOS' ? (
+            <View style={styles.storePill}>
+              <Icon name="storefront-outline" size={14} color={Colors.accent} />
+              <Text style={styles.storePillText}>{storeName}</Text>
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Sign In</Text>
-          <Text style={styles.cardSub}>Enter your PIN to continue</Text>
+          <Text style={styles.cardSub}>Enter your cashier PIN to open the register</Text>
 
           <Text style={styles.label}>PIN</Text>
           <View style={styles.inputRow}>
@@ -86,12 +97,15 @@ export default function LoginScreen() {
             {loading ? (
               <ActivityIndicator color={Colors.textOnAccent} />
             ) : (
-              <Text style={styles.loginBtnText}>Sign In</Text>
+              <>
+                <Icon name="lock-open-outline" size={18} color={Colors.textOnAccent} />
+                <Text style={styles.loginBtnText}>Sign In</Text>
+              </>
             )}
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.footer}>JAAN Network (PVT) Ltd. © 2026</Text>
+        <Text style={styles.footer}>MariaPOS Mobile  •  JAAN Network (PVT) Ltd.</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );

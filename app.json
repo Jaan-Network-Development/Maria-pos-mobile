@@ -15,7 +15,7 @@
       "package": "lk.jaan.mariapos.mobile",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#c62828"
+        "backgroundColor": "#FFFFFF"
       },
       "permissions": [
         "android.permission.BLUETOOTH",
@@ -47,9 +47,9 @@
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
-          "imageWidth": 200,
+          "imageWidth": 260,
           "resizeMode": "contain",
-          "backgroundColor": "#c62828"
+          "backgroundColor": "#FFFFFF"
         }
       ],
       [

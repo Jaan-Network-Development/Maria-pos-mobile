@@ -2,13 +2,14 @@ import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity,
   ActivityIndicator, KeyboardAvoidingView, Platform,
-  ScrollView, Alert,
+  ScrollView, Alert, Image,
 } from 'react-native';
 import { useAuth } from '../src/context/AuthContext';
 import { dataApi, settingsApi } from '../src/services/api';
 import { authStyles as styles } from '../src/theme/authStyles';
 import { Colors } from '../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
+import Icon from '../src/components/Icon';
 
 export default function SetupScreen() {
   const { completeSetup } = useAuth();
@@ -51,18 +52,25 @@ export default function SetupScreen() {
       secureTextEntry
       keyboardType="number-pad"
       maxLength={6}
-      placeholder="••••"
+      placeholder="4-6 digits"
       placeholderTextColor={Colors.textDisabled}
     />
   );
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
+      <View style={styles.topAccentBar} />
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
-          <View style={styles.logoCircle}><Text style={styles.logoText}>M</Text></View>
-          <Text style={styles.brand}>Welcome</Text>
+          <View style={styles.logoWrap}>
+            <Image
+              source={require('../assets/logo.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
+          </View>
+          <Text style={styles.brand}>Welcome to MariaPOS</Text>
           <Text style={styles.tagline}>Set up your store</Text>
         </View>
 
@@ -97,21 +105,32 @@ export default function SetupScreen() {
             </Text>
           ) : (
             <>
-              <Text style={styles.label}>Starting data</Text>
+              <Text style={styles.label}>Starting Data</Text>
               {[
-                { key: 'empty', title: 'Start empty', sub: 'Add your own products' },
-                { key: 'demo', title: 'Load sample data', sub: 'Try the app with demo products and sales' },
-              ].map((o) => (
-                <TouchableOpacity
-                  key={o.key}
-                  activeOpacity={0.8}
-                  onPress={() => setDataMode(o.key)}
-                  style={[styles.choice, dataMode === o.key && styles.choiceActive]}
-                >
-                  <Text style={styles.choiceTitle}>{o.title}</Text>
-                  <Text style={styles.choiceSub}>{o.sub}</Text>
-                </TouchableOpacity>
-              ))}
+                { key: 'empty', title: 'Start empty', sub: 'Add your own products', icon: 'add-circle-outline' },
+                { key: 'demo', title: 'Load sample data', sub: 'Try the app with demo products and sales', icon: 'layers-outline' },
+              ].map((o) => {
+                const active = dataMode === o.key;
+                return (
+                  <TouchableOpacity
+                    key={o.key}
+                    activeOpacity={0.8}
+                    onPress={() => setDataMode(o.key)}
+                    style={[styles.choice, active && styles.choiceActive]}
+                  >
+                    <Icon name={o.icon} size={22} color={active ? Colors.accent : Colors.textSecondary} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.choiceTitle}>{o.title}</Text>
+                      <Text style={styles.choiceSub}>{o.sub}</Text>
+                    </View>
+                    <Icon
+                      name={active ? 'checkmark-circle' : 'ellipse-outline'}
+                      size={20}
+                      color={active ? Colors.accent : Colors.textDisabled}
+                    />
+                  </TouchableOpacity>
+                );
+              })}
             </>
           )}
 
@@ -124,7 +143,10 @@ export default function SetupScreen() {
             {saving ? (
               <ActivityIndicator color={Colors.textOnAccent} />
             ) : (
-              <Text style={styles.loginBtnText}>Finish Setup</Text>
+              <>
+                <Icon name="checkmark-circle-outline" size={18} color={Colors.textOnAccent} />
+                <Text style={styles.loginBtnText}>Finish Setup</Text>
+              </>
             )}
           </TouchableOpacity>
         </View>
