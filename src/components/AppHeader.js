@@ -5,20 +5,26 @@ import Icon from './Icon';
 
 export default function AppHeader({ title, icon, right, showLogo = false }) {
   return (
-    <View style={styles.header}>
+    <View style={[styles.header, showLogo && styles.headerWithLogo]}>
       <View style={styles.left}>
         {showLogo ? (
+          // Full brand logo (figure + wordmark) replaces the icon and title
           <Image
-            source={require('../../assets/logo-mark.png')}
-            style={styles.logoMark}
+            source={require('../../assets/logo-header.png')}
+            style={styles.logo}
             resizeMode="contain"
+            accessibilityLabel={title || 'MariaPOS'}
           />
-        ) : icon ? (
-          <View style={styles.iconBadge}>
-            <Icon name={icon} size={18} color={Colors.accent} />
-          </View>
-        ) : null}
-        <Text style={styles.title} numberOfLines={1}>{title}</Text>
+        ) : (
+          <>
+            {icon ? (
+              <View style={styles.iconBadge}>
+                <Icon name={icon} size={18} color={Colors.accent} />
+              </View>
+            ) : null}
+            <Text style={styles.title} numberOfLines={1}>{title}</Text>
+          </>
+        )}
       </View>
       {right ? <View style={styles.right}>{right}</View> : null}
     </View>
@@ -47,9 +53,14 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
     flex: 1,
   },
-  logoMark: {
-    width: 30,
-    height: 30,
+  // The logo is taller than a text title, so trim the padding to keep the header height similar
+  headerWithLogo: {
+    paddingVertical: Spacing.xs,
+  },
+  logo: {
+    height: 52,
+    aspectRatio: 400 / 180, // matches assets/logo-header.png
+    maxWidth: '100%', // shrinks (still contained) when the right-side buttons need room
   },
   iconBadge: {
     width: 32,
