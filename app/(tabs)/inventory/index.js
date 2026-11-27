@@ -6,7 +6,13 @@ import {
 } from 'react-native';
 import { productsApi } from '../../../src/services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
-import { money, getCurrency } from '../../../src/utils/format';
+import {
+  money, getCurrency, WEIGHT_UNITS, isWeighted, unitOf, qtyLabel, priceLabel, discountLabel,
+  isLowStock, isOutOfStock, expiryInfo,
+} from '../../../src/utils/format';
+import { pickProductImage, deleteProductImage } from '../../../src/utils/productImages';
+import ProductImage from '../../../src/components/ProductImage';
+import DiscountInput from '../../../src/components/DiscountInput';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
 import Screen from '../../../src/components/Screen';
@@ -17,11 +23,7 @@ import { useResponsive } from '../../../src/utils/responsive';
 
 const DEFAULT_CATEGORIES = ['Beverages', 'Snacks', 'Electronics', 'Clothing', 'Other'];
 
-function StockBadge({ stock, threshold = 5 }) {
-  const isOut = stock <= 0;
-  const isLow = stock <= threshold && stock > 0;
-  const color = isOut ? Colors.danger : isLow ? Colors.warning : Colors.success;
-  const label = isOut ? 'Out of Stock' : isLow ? `Low: ${stock}` : `${stock} in stock`;
+function Badge({ label, color }) {
   return (
     <View style={[styles.badge, { backgroundColor: color + '22', borderColor: color }]}>
       <Text style={[styles.badgeText, { color }]}>{label}</Text>
@@ -29,16 +31,32 @@ function StockBadge({ stock, threshold = 5 }) {
   );
 }
 
+function StockBadge({ item }) {
+  const stock = qtyLabel(item, item.stock);
+  if (isOutOfStock(item)) return <Badge color={Colors.danger} label="Out of Stock" />;
+  if (isLowStock(item)) return <Badge color={Colors.warning} label={`Low: ${stock}`} />;
+  return <Badge color={Colors.success} label={`${stock} in stock`} />;
+}
+
 function ProductRow({ item, onEdit, onDelete, onAdjust, isGrid }) {
+  const expiry = expiryInfo(item);
+  const expiryColor = { expired: Colors.danger, soon: Colors.warning, ok: Colors.textSecondary };
   return (
     <View style={[styles.row, isGrid && styles.rowGrid]}>
+      <ProductImage image={item.image} size={56} style={{ marginRight: Spacing.sm }} />
       <View style={{ flex: 1 }}>
         <Text style={styles.rowName}>{item.name}</Text>
         <Text style={styles.rowSku}>SKU: {item.sku || '—'}  •  {item.category || 'Uncategorized'}</Text>
+        {item.discount_value > 0 && <Text style={styles.rowDiscount}>{discountLabel(item)}</Text>}
+        {expiry && (
+          <Text style={[styles.rowSku, { color: expiryColor[expiry.status], fontWeight: '700' }]}>
+            {expiry.label}
+          </Text>
+        )}
       </View>
       <View style={styles.rowRight}>
-        <Text style={styles.rowPrice}>{money(parseFloat(item.price), 2)}</Text>
-        <StockBadge stock={item.stock} threshold={item.low_stock_threshold} />
+        <Text style={styles.rowPrice}>{priceLabel(item)}</Text>
+        <StockBadge item={item} />
       </View>
       <View style={styles.rowActions}>
         <TouchableOpacity style={styles.editBtn} onPress={() => onAdjust(item)}>
@@ -67,8 +85,8 @@ function StockAdjustModal({ product, onClose, onDone }) {
   }, [product.id]);
 
   const handleApply = async () => {
-    const n = parseInt(qty, 10);
-    if (!n || n <= 0) { Alert.alert('Quantity', 'Enter a quantity greater than zero.'); return; }
+    const n = parseFloat(qty.replace(',', '.'));
+    if (!(n > 0)) { Alert.alert('Quantity', 'Enter a quantity greater than zero.'); return; }
     setSaving(true);
     try {
       await productsApi.adjustStock(product.id, mode === 'add' ? n : -n, reason);
@@ -84,7 +102,7 @@ function StockAdjustModal({ product, onClose, onDone }) {
       <View style={styles.overlay}>
         <View style={styles.adjustCard}>
           <Text style={styles.adjustTitle}>Adjust Stock</Text>
-          <Text style={styles.adjustSub}>{product.name} • now {product.stock}</Text>
+          <Text style={styles.adjustSub}>{product.name} • now {qtyLabel(product, product.stock)}</Text>
 
           <View style={styles.modeRow}>
             {[['add', 'Add stock'], ['remove', 'Remove']].map(([k, label]) => (
@@ -100,10 +118,10 @@ function StockAdjustModal({ product, onClose, onDone }) {
 
           <TextInput
             style={styles.formInput}
-            keyboardType="numeric"
+            keyboardType={isWeighted(product) ? 'decimal-pad' : 'number-pad'}
             value={qty}
             onChangeText={setQty}
-            placeholder="Quantity"
+            placeholder={isWeighted(product) ? `Weight (${unitOf(product)})` : 'Quantity'}
             placeholderTextColor={Colors.textDisabled}
           />
           <TextInput
@@ -145,19 +163,57 @@ function StockAdjustModal({ product, onClose, onDone }) {
   );
 }
 
+// "20261231" typed on a number pad becomes "2026-12-31"
+const formatDate = (text) => {
+  const d = text.replace(/\D/g, '').slice(0, 8);
+  return [d.slice(0, 4), d.slice(4, 6), d.slice(6)].filter(Boolean).join('-');
+};
+
 function ProductForm({ product, categories, onSave, onClose }) {
   const [form, setForm] = useState({
     name: product?.name || '',
     sku: product?.sku || '',
-    price: String(product?.price || ''),
+    price: String(product?.price ?? ''),
     cost: String(product?.cost || ''),
-    stock: String(product?.stock || '0'),
-    low_stock_threshold: String(product?.low_stock_threshold || '5'),
+    stock: String(product?.stock ?? '0'),
+    low_stock_threshold: String(product?.low_stock_threshold ?? '5'),
     category: product?.category || '',
     barcode: product?.barcode || '',
+    sell_by: product?.sell_by || 'unit',
+    unit: product?.sell_by === 'weight' ? product.unit : 'kg',
+    expiry_date: product?.expiry_date || '',
+    discount_type: product?.discount_type || 'percent',
+    discount_value: product?.discount_value || 0,
+    image: product?.image || '',
   });
   const [saving, setSaving] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  const weighted = form.sell_by === 'weight';
+  const per = weighted ? ` per ${form.unit}` : '';
+
+  // Photos picked here but never saved are removed again
+  const discardUnsaved = (image) => { if (image !== product?.image) deleteProductImage(image); };
+
+  const chooseImage = async (source) => {
+    try {
+      const image = await pickProductImage(source);
+      if (!image) return;
+      discardUnsaved(form.image);
+      setForm((p) => ({ ...p, image }));
+    } catch (e) {
+      Alert.alert('Could Not Add Image', e.message);
+    }
+  };
+
+  const removeImage = () => {
+    discardUnsaved(form.image);
+    setForm((p) => ({ ...p, image: '' }));
+  };
+
+  const cancel = () => {
+    discardUnsaved(form.image);
+    onClose();
+  };
 
   const field = (label, key, opts = {}) => (
     <View style={styles.formGroup}>
@@ -177,13 +233,8 @@ function ProductForm({ product, categories, onSave, onClose }) {
     if (!form.price || isNaN(form.price)) { Alert.alert('Error', 'Enter a valid price.'); return; }
     setSaving(true);
     try {
-      const payload = {
-        ...form,
-        price: parseFloat(form.price),
-        cost: parseFloat(form.cost) || 0,
-        stock: parseInt(form.stock) || 0,
-        low_stock_threshold: parseInt(form.low_stock_threshold) || 5,
-      };
+      // The data layer validates and converts every field
+      const payload = { ...form, name: form.name.trim() };
       if (product?.id) {
         await productsApi.update(product.id, payload);
       } else {
@@ -201,7 +252,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
     <SafeAreaProvider>
     <SafeAreaView style={{ flex: 1, backgroundColor: Colors.primary }} edges={['top', 'bottom', 'left', 'right']}>
       <View style={[styles.formHeader, { paddingTop: Platform.OS === 'ios' ? Spacing.md : Spacing.lg }]}>
-        <TouchableOpacity onPress={onClose} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} style={{ minWidth: 70, paddingVertical: 6 }}>
+        <TouchableOpacity onPress={cancel} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }} style={{ minWidth: 70, paddingVertical: 6 }}>
           <Text style={{ color: Colors.accent, fontWeight: '700', fontSize: FontSizes.md }}>Cancel</Text>
         </TouchableOpacity>
         <Text style={styles.formTitle}>{product ? 'Edit Product' : 'Add Product'}</Text>
@@ -220,6 +271,24 @@ function ProductForm({ product, categories, onSave, onClose }) {
         contentContainerStyle={{ padding: Spacing.lg, width: '100%', maxWidth: 640, alignSelf: 'center' }}
         keyboardShouldPersistTaps="handled"
       >
+        <View style={[styles.formGroup, { flexDirection: 'row', gap: Spacing.md }]}>
+          <ProductImage image={form.image} size={112} />
+          <View style={{ flex: 1, gap: Spacing.sm }}>
+            <TouchableOpacity style={styles.imageBtn} onPress={() => chooseImage('library')}>
+              <Icon name="images-outline" size={18} color={Colors.accent} />
+              <Text style={styles.imageBtnText}>Upload Image</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.imageBtn} onPress={() => chooseImage('camera')}>
+              <Icon name="camera-outline" size={18} color={Colors.accent} />
+              <Text style={styles.imageBtnText}>Take Photo</Text>
+            </TouchableOpacity>
+            {!!form.image && (
+              <TouchableOpacity onPress={removeImage}>
+                <Text style={[styles.imageBtnText, { color: Colors.danger, textAlign: 'center' }]}>Remove</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
         {field('Product Name *', 'name', { placeholder: 'e.g. Coca-Cola 500ml' })}
         {field('SKU', 'sku', { placeholder: 'e.g. BEV-001' })}
         <View style={styles.formGroup}>
@@ -262,10 +331,53 @@ function ProductForm({ product, categories, onSave, onClose }) {
             placeholderTextColor={Colors.textDisabled}
           />
         </View>
-        {field(`Selling Price (${getCurrency()}) *`, 'price', { keyboardType: 'numeric', placeholder: '0.00' })}
-        {field(`Cost Price (${getCurrency()})`, 'cost', { keyboardType: 'numeric', placeholder: '0.00' })}
-        {field('Stock Qty', 'stock', { keyboardType: 'numeric', placeholder: '0' })}
-        {field('Low Stock Alert Threshold', 'low_stock_threshold', { keyboardType: 'numeric', placeholder: '5' })}
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>Sold By</Text>
+          <View style={styles.formCatWrap}>
+            {[['unit', 'Piece'], ['weight', 'Weight / Volume']].map(([key, label]) => (
+              <TouchableOpacity
+                key={key}
+                style={[styles.catChip, form.sell_by === key && styles.catChipActive]}
+                onPress={() => setForm((p) => ({ ...p, sell_by: key }))}
+              >
+                <Text style={[styles.catChipText, form.sell_by === key && styles.catChipTextActive]}>{label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {weighted && (
+            <View style={[styles.formCatWrap, { marginTop: Spacing.sm }]}>
+              {WEIGHT_UNITS.map((u) => (
+                <TouchableOpacity
+                  key={u}
+                  style={[styles.catChip, form.unit === u && styles.catChipActive]}
+                  onPress={() => setForm((p) => ({ ...p, unit: u }))}
+                >
+                  <Text style={[styles.catChipText, form.unit === u && styles.catChipTextActive]}>{u}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+        </View>
+        {field(`Selling Price (${getCurrency()})${per} *`, 'price', { keyboardType: 'decimal-pad', placeholder: '0.00' })}
+        {field(`Cost Price (${getCurrency()})${per}`, 'cost', { keyboardType: 'decimal-pad', placeholder: '0.00' })}
+        <View style={styles.formGroup}>
+          <Text style={styles.formLabel}>
+            Product Discount{form.discount_type === 'fixed' ? ` (off each ${weighted ? form.unit : 'item'})` : ''}
+          </Text>
+          <DiscountInput
+            type={form.discount_type}
+            value={form.discount_value}
+            onChange={({ type, value }) => setForm((p) => ({ ...p, discount_type: type, discount_value: value }))}
+          />
+        </View>
+        {field(`Stock${weighted ? ` (${form.unit})` : ' Qty'}`, 'stock', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '0' })}
+        {field(`Low Stock Alert Threshold${weighted ? ` (${form.unit})` : ''}`, 'low_stock_threshold', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '5' })}
+        {field('Expiry Date (YYYY-MM-DD, optional)', 'expiry_date', {
+          keyboardType: 'number-pad',
+          maxLength: 10,
+          placeholder: 'e.g. 2027-03-31',
+          onChangeText: (v) => setForm((p) => ({ ...p, expiry_date: formatDate(v) })),
+        })}
       </ScrollView>
       <BarcodeScannerModal
         visible={scanOpen}
@@ -288,6 +400,7 @@ export default function InventoryScreen() {
   const [formProduct, setFormProduct] = useState(null); // null = closed, {} = new, {...} = edit
   const [formVisible, setFormVisible] = useState(false);
   const [adjustProduct, setAdjustProduct] = useState(null);
+  const [stockFilter, setStockFilter] = useState('all'); // 'all' | 'low' | 'out' | 'expiry'
 
   const fetchProducts = useCallback(async () => {
     setLoading(true);
@@ -309,7 +422,7 @@ export default function InventoryScreen() {
     return [...seen.values()];
   }, [allProducts]);
 
-  const products = useMemo(
+  const inCategory = useMemo(
     () => category === 'All'
       ? allProducts
       : allProducts.filter((p) => (p.category || '').toLowerCase() === category.toLowerCase()),
@@ -339,8 +452,19 @@ export default function InventoryScreen() {
   const openEdit = (p) => { setFormProduct(p); setFormVisible(true); };
   const onSaved = () => { setFormVisible(false); fetchProducts(); };
 
-  const lowCount = products.filter((p) => p.stock > 0 && p.stock <= (p.low_stock_threshold || 5)).length;
-  const outCount = products.filter((p) => p.stock <= 0).length;
+  const groups = {
+    all: inCategory,
+    low: inCategory.filter(isLowStock),
+    out: inCategory.filter(isOutOfStock),
+    expiry: inCategory.filter((p) => ['expired', 'soon'].includes(expiryInfo(p)?.status)),
+  };
+  const products = groups[stockFilter];
+  const summary = [
+    ['all', 'Total Items', Colors.accent],
+    ['low', 'Low Stock', Colors.warning],
+    ['out', 'Out of Stock', Colors.danger],
+    ['expiry', 'Expiring', Colors.danger],
+  ];
 
   return (
     <Screen>
@@ -357,20 +481,23 @@ export default function InventoryScreen() {
         }
       />
 
-      {/* Summary Cards */}
+      {/* Summary Cards: tap one to list only those products */}
       <View style={styles.summaryRow}>
-        <View style={styles.summaryCard}>
-          <Text style={styles.summaryNum}>{products.length}</Text>
-          <Text style={styles.summaryLabel}>Total Items</Text>
-        </View>
-        <View style={[styles.summaryCard, { borderColor: Colors.warning }]}>
-          <Text style={[styles.summaryNum, { color: Colors.warning }]}>{lowCount}</Text>
-          <Text style={styles.summaryLabel}>Low Stock</Text>
-        </View>
-        <View style={[styles.summaryCard, { borderColor: Colors.danger }]}>
-          <Text style={[styles.summaryNum, { color: Colors.danger }]}>{outCount}</Text>
-          <Text style={styles.summaryLabel}>Out of Stock</Text>
-        </View>
+        {summary.map(([key, label, color]) => (
+          <TouchableOpacity
+            key={key}
+            style={[
+              styles.summaryCard,
+              { borderColor: stockFilter === key ? color : Colors.border },
+              stockFilter === key && { backgroundColor: color + '14', borderWidth: 2 },
+            ]}
+            onPress={() => setStockFilter(stockFilter === key ? 'all' : key)}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.summaryNum, { color }]}>{groups[key].length}</Text>
+            <Text style={styles.summaryLabel} numberOfLines={2}>{label}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
 
       {/* Search */}
@@ -480,12 +607,12 @@ const styles = StyleSheet.create({
 
   summaryRow: { flexDirection: 'row', gap: Spacing.sm, padding: Spacing.md },
   summaryCard: {
-    flex: 1, backgroundColor: Colors.primary, borderRadius: Radius.md, padding: Spacing.md,
+    flex: 1, backgroundColor: Colors.primary, borderRadius: Radius.md, paddingVertical: Spacing.md, paddingHorizontal: 4,
     alignItems: 'center', borderWidth: 1, borderColor: Colors.border,
     elevation: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 2,
   },
   summaryNum: { fontSize: FontSizes.xxl, fontWeight: '900', color: Colors.accent },
-  summaryLabel: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2, fontWeight: '600' },
+  summaryLabel: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2, fontWeight: '600', textAlign: 'center' },
 
   searchWrap: {
     flexDirection: 'row',
@@ -532,7 +659,13 @@ const styles = StyleSheet.create({
   },
   rowName: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary },
   rowSku: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2 },
-  rowRight: { alignItems: 'flex-end', marginHorizontal: Spacing.sm, minWidth: 100 },
+  rowRight: { alignItems: 'flex-end', marginHorizontal: Spacing.sm, maxWidth: 130 },
+  rowDiscount: { fontSize: FontSizes.xs, color: Colors.success, fontWeight: '700', marginTop: 2 },
+  imageBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    paddingVertical: 11, borderRadius: Radius.md, borderWidth: 1.5, borderColor: Colors.accent,
+  },
+  imageBtnText: { color: Colors.accent, fontWeight: '700', fontSize: FontSizes.sm },
   rowPrice: { fontSize: FontSizes.md, fontWeight: '800', color: Colors.accent, marginBottom: 4 },
   rowActions: { gap: Spacing.xs },
   editBtn: { padding: 6 },

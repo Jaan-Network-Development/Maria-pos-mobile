@@ -37,7 +37,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "MariaPOS needs camera access for barcode scanning."
+          "cameraPermission": "MariaPOS needs camera access for barcode scanning and product photos."
         }
       ],
       "expo-sharing",
@@ -47,6 +47,7 @@
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
+          "android": { "image": "./assets/splash-icon-android.png", "imageWidth": 288 },
           "imageWidth": 260,
           "resizeMode": "contain",
           "backgroundColor": "#FFFFFF"
@@ -55,7 +56,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "MariaPOS needs photo access to add your company logo.",
+          "photosPermission": "MariaPOS needs photo access to add your company logo and product images.",
+          "cameraPermission": "MariaPOS needs camera access for barcode scanning and product photos.",
           "microphonePermission": false
         }
       ],

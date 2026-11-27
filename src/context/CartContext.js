@@ -1,23 +1,31 @@
 import React, { createContext, useContext, useState } from 'react';
+import { lineNet, round2, round3, itemUnits, isWeighted } from '../utils/format';
 
 const CartContext = createContext(null);
 
-const cap = (product, qty) =>
-  typeof product.stock === 'number' ? Math.min(qty, product.stock) : qty;
+const NO_DISCOUNT = { type: 'percent', value: 0 };
 
 export function CartProvider({ children }) {
   const [items, setItems] = useState([]);
-  const [discount, setDiscount] = useState(0);
+  const [discount, setDiscount] = useState(NO_DISCOUNT); // whole-bill discount
 
-  // Returns false when the item is already at its stock limit (nothing was added)
-  const addItem = (product) => {
+  // Returns false when the stock limit would be passed (nothing was added)
+  const addItem = (product, qty = 1) => {
     const existing = items.find((i) => i.id === product.id);
-    const nextQty = (existing ? existing.qty : 0) + 1;
+    const nextQty = round3((existing ? existing.qty : 0) + qty);
     if (typeof product.stock === 'number' && nextQty > product.stock) return false;
     setItems((prev) => {
       const found = prev.find((i) => i.id === product.id);
-      if (found) return prev.map((i) => (i.id === product.id ? { ...i, qty: i.qty + 1 } : i));
-      return [...prev, { ...product, qty: 1, itemDiscount: 0 }];
+      if (found) {
+        return prev.map((i) => (i.id === product.id ? { ...i, qty: round3(i.qty + qty) } : i));
+      }
+      // The product's own discount applies automatically and can be changed on the line
+      return [...prev, {
+        ...product,
+        qty: round3(qty),
+        discount_type: product.discount_type || 'percent',
+        discount_value: product.discount_value || 0,
+      }];
     });
     return true;
   };
@@ -28,45 +36,54 @@ export function CartProvider({ children }) {
 
   // Returns false when the requested qty was reduced to the stock limit
   const updateQty = (productId, qty) => {
-    const n = parseInt(qty, 10);
-    if (isNaN(n) || n <= 0) { removeItem(productId); return true; }
     const item = items.find((i) => i.id === productId);
-    const capped = item ? cap(item, n) : n;
+    if (!item) return true;
+    const n = isWeighted(item) ? round3(parseFloat(qty)) : parseInt(qty, 10);
+    if (!(n > 0)) { removeItem(productId); return true; }
+    const capped = typeof item.stock === 'number' ? Math.min(n, item.stock) : n;
     setItems((prev) => prev.map((i) => (i.id === productId ? { ...i, qty: capped } : i)));
     return capped === n;
   };
 
-  const updateItemDiscount = (productId, pct) => {
-    setItems((prev) =>
-      prev.map((i) => (i.id === productId ? { ...i, itemDiscount: Math.min(100, Math.max(0, pct)) } : i))
-    );
+  const updateLineDiscount = (productId, type, value) => {
+    setItems((prev) => prev.map((i) => {
+      if (i.id !== productId) return i;
+      const max = type === 'fixed' ? Number(i.price) || 0 : 100;
+      return { ...i, discount_type: type, discount_value: Math.min(max, Math.max(0, value || 0)) };
+    }));
   };
 
   // Replace the whole cart at once (used when resuming a parked bill)
-  const loadItems = (next, nextDiscount = 0) => {
+  const loadItems = (next, nextDiscount) => {
     setItems(next);
-    setDiscount(nextDiscount);
+    // Bills parked by an older version stored the bill discount as a plain percentage
+    setDiscount(
+      typeof nextDiscount === 'number'
+        ? { type: 'percent', value: nextDiscount }
+        : nextDiscount || NO_DISCOUNT
+    );
   };
 
   const clearCart = () => {
     setItems([]);
-    setDiscount(0);
+    setDiscount(NO_DISCOUNT);
   };
 
-  const subtotal = items.reduce((sum, i) => {
-    return sum + i.price * i.qty * (1 - (i.itemDiscount || 0) / 100);
-  }, 0);
-
-  const discountAmount = subtotal * (discount / 100);
-  const total = subtotal - discountAmount;
-  const itemCount = items.reduce((s, i) => s + i.qty, 0);
+  const subtotal = round2(items.reduce((sum, i) => sum + lineNet(i), 0));
+  const discountAmount = round2(
+    discount.type === 'fixed'
+      ? Math.min(subtotal, discount.value)
+      : subtotal * (Math.min(100, discount.value) / 100)
+  );
+  const total = round2(subtotal - discountAmount);
+  const itemCount = items.reduce((s, i) => s + itemUnits(i), 0);
 
   return (
     <CartContext.Provider
       value={{
         items,
         discount, setDiscount,
-        addItem, removeItem, updateQty, updateItemDiscount, loadItems, clearCart,
+        addItem, removeItem, updateQty, updateLineDiscount, loadItems, clearCart,
         subtotal, discountAmount, total, itemCount,
       }}
     >

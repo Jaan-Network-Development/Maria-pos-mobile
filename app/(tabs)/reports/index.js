@@ -1,13 +1,14 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput,
-  ActivityIndicator, Alert, Platform,
+  ActivityIndicator, Alert, Platform, Modal, Switch,
 } from 'react-native';
+import { createReportPdf, sharePdf, savePdfToFolder } from '../../../src/utils/pdfReport';
 import { useFocusEffect } from 'expo-router';
 import { reportsApi, settingsApi } from '../../../src/services/api';
 import { printerService } from '../../../src/services/printerService';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
-import { localDateKey, money, getCurrency } from '../../../src/utils/format';
+import { localDateKey, money, getCurrency, qtyLabel, expiryInfo } from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
 import AppHeader from '../../../src/components/AppHeader';
@@ -32,6 +33,87 @@ function MetricCard({ icon, label, value, color = Colors.accent, sub, style }) {
 
 const rs = (n) => money(n);
 
+const PDF_TYPES = [
+  { key: 'full', label: 'Full Report', sub: 'All sales and inventory details', icon: 'documents-outline' },
+  { key: 'sales', label: 'Sales Report', sub: 'Every bill, payments, returns, credit', icon: 'receipt-outline' },
+  { key: 'inventory', label: 'Inventory Report', sub: 'Every product, stock, expiry, movements', icon: 'cube-outline' },
+];
+
+function PdfModal({ range, from, to, onClose }) {
+  const [allTime, setAllTime] = useState(true);
+  const [busy, setBusy] = useState('');
+
+  const download = async (type) => {
+    setBusy(type);
+    try {
+      const file = await createReportPdf(type, allTime ? { range: 'All Time' } : { range, from, to });
+      if (!file) return;
+      if (Platform.OS !== 'android') { await sharePdf(file); return; }
+      const run = (action) => () => action(file).catch((e) => {
+        if (!/cancel/i.test(e.message)) Alert.alert('Could Not Save', e.message);
+      });
+      Alert.alert('PDF Ready', file.name, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Share', onPress: run(sharePdf) },
+        { text: 'Save to Phone', onPress: run(savePdfToFolder) },
+      ]);
+    } catch (e) {
+      Alert.alert('PDF Failed', e.message);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.overlay}>
+        <View style={styles.pdfCard}>
+          <Text style={styles.sectionTitle}>Download PDF Report</Text>
+          <View style={styles.allTimeRow}>
+            <Text style={styles.snapLabel}>
+              Sales period: {allTime ? 'All time' : range === 'Custom' ? `${from} to ${to}` : range}
+            </Text>
+            <Text style={styles.snapLabel}>All time</Text>
+            <Switch value={allTime} onValueChange={setAllTime} trackColor={{ true: Colors.accent }} />
+          </View>
+          {PDF_TYPES.map((t) => (
+            <TouchableOpacity key={t.key} style={styles.pdfOption} onPress={() => download(t.key)} disabled={!!busy}>
+              <Icon name={t.icon} size={24} color={Colors.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.topProductName}>{t.label}</Text>
+                <Text style={styles.topProductSub}>{t.sub}</Text>
+              </View>
+              {busy === t.key
+                ? <ActivityIndicator color={Colors.accent} />
+                : <Icon name="download-outline" size={22} color={Colors.textSecondary} />}
+            </TouchableOpacity>
+          ))}
+          <TouchableOpacity style={{ alignItems: 'center', paddingTop: Spacing.md }} onPress={onClose} disabled={!!busy}>
+            <Text style={{ color: Colors.accent, fontWeight: '800', fontSize: FontSizes.md }}>Close</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function StockList({ title, items, color, detail }) {
+  return (
+    <View style={{ marginBottom: Spacing.sm }}>
+      <View style={styles.snapRow}>
+        <Text style={styles.snapLabel}>{title}</Text>
+        <Text style={[styles.snapVal, items.length > 0 && { color }]}>{items.length}</Text>
+      </View>
+      {items.map((p) => (
+        <View key={p.id} style={styles.stockItem}>
+          <Text style={styles.stockItemName} numberOfLines={1}>{p.name}</Text>
+          <Text style={[styles.stockItemDetail, { color }]}>{detail(p)}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export default function ReportsScreen() {
   const { width, isWide } = useResponsive();
   const chartWidth = Math.min(width, 1000) - Spacing.md * 2 - Spacing.lg * 2;
@@ -43,6 +125,7 @@ export default function ReportsScreen() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [printing, setPrinting] = useState(false);
+  const [pdfOpen, setPdfOpen] = useState(false);
 
   const fetchReports = useCallback(async () => {
     setLoading(true);
@@ -113,6 +196,10 @@ export default function ReportsScreen() {
         title="Reports"
         right={
           <>
+            <TouchableOpacity style={styles.pdfBtn} onPress={() => setPdfOpen(true)}>
+              <Icon name="download-outline" size={18} color={Colors.textOnAccent} />
+              <Text style={styles.pdfBtnText}>PDF</Text>
+            </TouchableOpacity>
             <TouchableOpacity style={styles.headerActionBtn} onPress={printSummary} disabled={printing || !data}>
               <Icon name="print-outline" size={20} color={Colors.accent} style={{ opacity: printing || !data ? 0.4 : 1 }} />
             </TouchableOpacity>
@@ -150,6 +237,8 @@ export default function ReportsScreen() {
           </TouchableOpacity>
         </View>
       )}
+
+      {pdfOpen && <PdfModal range={range} from={from} to={to} onClose={() => setPdfOpen(false)} />}
 
       {loading ? (
         <View style={styles.loadingBox}>
@@ -220,10 +309,12 @@ export default function ReportsScreen() {
             {/* Stock snapshot (current, not period-based) */}
             <View style={[styles.section, isWide && { flex: 1 }]}>
               <Text style={styles.sectionTitle}><Icon name="albums-outline" size={16} color={Colors.textPrimary} /> Right Now</Text>
-              <View style={styles.snapRow}><Text style={styles.snapLabel}>Low stock items</Text>
-                <Text style={[styles.snapVal, data?.low_stock_count > 0 && { color: Colors.warning }]}>{data?.low_stock_count || 0}</Text></View>
-              <View style={[styles.snapRow, { borderBottomWidth: 0 }]}><Text style={styles.snapLabel}>Out of stock items</Text>
-                <Text style={[styles.snapVal, data?.out_of_stock_count > 0 && { color: Colors.danger }]}>{data?.out_of_stock_count || 0}</Text></View>
+              <StockList title="Low stock items" color={Colors.warning} items={data?.low_stock_items || []}
+                detail={(p) => `${qtyLabel(p, p.stock)} left`} />
+              <StockList title="Out of stock items" color={Colors.danger} items={data?.out_of_stock_items || []}
+                detail={() => 'Out'} />
+              <StockList title="Expired / expiring soon" color={Colors.danger} items={data?.expiring_items || []}
+                detail={(p) => expiryInfo(p).label} />
             </View>
           </View>
 
@@ -238,7 +329,7 @@ export default function ReportsScreen() {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.topProductName}>{p.name}</Text>
-                    <Text style={styles.topProductSub}>{p.qty_sold || 0} sold</Text>
+                    <Text style={styles.topProductSub}>{qtyLabel(p, p.qty_sold || 0)} sold</Text>
                   </View>
                   <Text style={styles.topProductRevenue}>{rs(p.revenue)}</Text>
                 </View>
@@ -339,7 +430,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary, marginBottom: Spacing.md },
 
   payRow: { flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.sm, gap: Spacing.sm },
-  payMethod: { width: 84, fontSize: FontSizes.sm, fontWeight: '600', color: Colors.textSecondary },
+  payMethod: { width: 100, fontSize: FontSizes.sm, fontWeight: '600', color: Colors.textSecondary },
   payBar: { flex: 1, height: 8, backgroundColor: Colors.secondary, borderRadius: Radius.full, overflow: 'hidden' },
   payBarFill: { height: '100%', backgroundColor: Colors.accent, borderRadius: Radius.full },
   payAmount: { fontSize: FontSizes.sm, fontWeight: '700', color: Colors.textPrimary, minWidth: 80, textAlign: 'right' },
@@ -359,4 +450,20 @@ const styles = StyleSheet.create({
   topProductName: { fontSize: FontSizes.sm, fontWeight: '700', color: Colors.textPrimary },
   topProductSub: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 1 },
   topProductRevenue: { fontSize: FontSizes.sm, fontWeight: '800', color: Colors.accent },
+
+  stockItem: { flexDirection: 'row', justifyContent: 'space-between', gap: Spacing.sm, paddingVertical: 5, paddingLeft: Spacing.sm },
+  stockItemName: { flex: 1, fontSize: FontSizes.sm, color: Colors.textPrimary },
+  stockItemDetail: { fontSize: FontSizes.sm, fontWeight: '700' },
+  pdfBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, height: 36, paddingHorizontal: Spacing.md,
+    borderRadius: Radius.full, backgroundColor: Colors.accent,
+  },
+  pdfBtnText: { color: Colors.textOnAccent, fontWeight: '800', fontSize: FontSizes.sm },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: Spacing.md },
+  pdfCard: { width: '100%', maxWidth: 460, backgroundColor: Colors.primary, borderRadius: Radius.lg, padding: Spacing.lg },
+  allTimeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: Spacing.sm, marginBottom: Spacing.sm },
+  pdfOption: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.md, padding: Spacing.md, marginTop: Spacing.sm,
+    borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.md,
+  },
 });

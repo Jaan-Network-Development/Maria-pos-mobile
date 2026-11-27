@@ -6,7 +6,12 @@ import {
   INITIAL_PRODUCTS,
   INITIAL_SALES,
 } from './dummyData';
-import { lineNet, localDateKey, parseDateKey, money, setCurrency } from '../utils/format';
+import {
+  lineNet, localDateKey, parseDateKey, money, setCurrency, round2, round3, qtyLabel,
+  itemUnits, isLowStock, isOutOfStock, isExpired, expiryInfo,
+} from '../utils/format';
+import { paymentsOf, creditPortion, buildPayment } from '../utils/payments';
+import { deleteProductImage } from '../utils/productImages';
 
 const KEYS = {
   products: '@mariapos_products_v1',
@@ -46,8 +51,38 @@ let idSeq = 0;
 const uid = (prefix) => `${prefix}-${Date.now()}-${++idSeq}`;
 
 const num = (v) => parseFloat(v) || 0;
-const int = (v) => parseInt(v, 10) || 0;
-const round2 = (n) => Math.round(n * 100) / 100;
+const qtyNum = (v) => round3(parseFloat(v) || 0);
+const threshold = (v) => (v === '' || v === undefined || v === null ? 5 : Math.max(0, qtyNum(v)));
+
+// Every saved product goes through this, so its fields are always in the right shape
+const cleanProduct = (p) => {
+  const weighted = p.sell_by === 'weight';
+  const expiry = (p.expiry_date || '').trim();
+  if (expiry && !parseDateKey(expiry)) throw new Error('Enter the expiry date as YYYY-MM-DD.');
+  const discountType = p.discount_type === 'fixed' ? 'fixed' : 'percent';
+  const discountValue = Math.max(0, num(p.discount_value));
+  if (discountType === 'percent' && discountValue > 100) throw new Error('Discount cannot exceed 100%.');
+  if (discountType === 'fixed' && discountValue > num(p.price)) {
+    throw new Error('Fixed discount cannot exceed the selling price.');
+  }
+  const stock = Math.max(0, qtyNum(p.stock));
+  if (!weighted && !Number.isInteger(stock)) {
+    throw new Error('Stock must be a whole number for products sold by piece.');
+  }
+  return {
+    ...p,
+    sell_by: weighted ? 'weight' : 'unit',
+    unit: weighted ? p.unit || 'kg' : 'pcs',
+    price: num(p.price),
+    cost: num(p.cost),
+    stock,
+    low_stock_threshold: threshold(p.low_stock_threshold),
+    expiry_date: expiry,
+    discount_type: discountType,
+    discount_value: discountValue,
+    image: p.image || '',
+  };
+};
 
 // ── Store settings ──
 export const DEFAULT_SETTINGS = {
@@ -183,14 +218,7 @@ export const productsApi = {
     const clash = findBarcodeClash(items, data.barcode);
     if (clash) throw new Error(`Barcode already used by "${clash.name}".`);
 
-    const newProduct = {
-      ...data,
-      id: uid('prod'),
-      price: num(data.price),
-      cost: num(data.cost),
-      stock: Math.max(0, int(data.stock)),
-      low_stock_threshold: int(data.low_stock_threshold) || 5,
-    };
+    const newProduct = { ...cleanProduct(data), id: uid('prod') };
     items.unshift(newProduct);
 
     const entries = [[KEYS.products, items]];
@@ -220,14 +248,7 @@ export const productsApi = {
     if (clash) throw new Error(`Barcode already used by "${clash.name}".`);
 
     const prev = items[idx];
-    items[idx] = {
-      ...prev,
-      ...data,
-      price: num(data.price ?? prev.price),
-      cost: num(data.cost ?? prev.cost),
-      stock: Math.max(0, int(data.stock ?? prev.stock)),
-      low_stock_threshold: int(data.low_stock_threshold ?? prev.low_stock_threshold) || 5,
-    };
+    items[idx] = cleanProduct({ ...prev, ...data });
 
     const entries = [[KEYS.products, items]];
     if (items[idx].stock !== prev.stock) {
@@ -236,7 +257,7 @@ export const productsApi = {
         id: uid('sl'),
         product_id: id,
         product_name: items[idx].name,
-        delta: items[idx].stock - prev.stock,
+        delta: round3(items[idx].stock - prev.stock),
         stock_after: items[idx].stock,
         reason: 'Edited in product form',
         at: new Date().toISOString(),
@@ -244,23 +265,28 @@ export const productsApi = {
       entries.push([KEYS.stockLog, log]);
     }
     await multiSave(entries);
+    if (prev.image && prev.image !== items[idx].image) deleteProductImage(prev.image);
     return items[idx];
   },
 
   remove: async (id) => {
-    const items = (await getStored(KEYS.products)).filter((p) => p.id !== id);
-    await saveStored(KEYS.products, items);
+    const all = await getStored(KEYS.products);
+    await saveStored(KEYS.products, all.filter((p) => p.id !== id));
+    deleteProductImage(all.find((p) => p.id === id)?.image);
     return { success: true };
   },
 
   // delta > 0 = restock, delta < 0 = write-off / correction
   adjustStock: async (id, delta, reason = '') => {
-    const d = int(delta);
+    const d = qtyNum(delta);
     if (!d) throw new Error('Enter a quantity other than zero.');
     const items = await getStored(KEYS.products);
     const idx = items.findIndex((p) => p.id === id);
     if (idx === -1) throw new Error('Product not found.');
-    const next = items[idx].stock + d;
+    if (items[idx].sell_by !== 'weight' && !Number.isInteger(d)) {
+      throw new Error('Enter a whole number for products sold by piece.');
+    }
+    const next = round3(items[idx].stock + d);
     if (next < 0) throw new Error(`Only ${items[idx].stock} in stock; cannot remove ${-d}.`);
     items[idx].stock = next;
 
@@ -282,6 +308,8 @@ export const productsApi = {
     const log = await getStored(KEYS.stockLog);
     return log.filter((l) => l.product_id === productId).slice(0, 15);
   },
+
+  fullStockLog: async () => getStored(KEYS.stockLog),
 };
 
 // ── Customers API ──
@@ -343,12 +371,17 @@ export const customersApi = {
     return { success: true };
   },
 
+  allCreditBills: async () => getStored(KEYS.creditBills),
+  allRepayments: async () => getStored(KEYS.repayments),
+
   getCreditBills: async (customerId) => {
     const bills = await getStored(KEYS.creditBills);
     return bills.filter((b) => b.customer_id === customerId);
   },
 
-  recordRepayment: async ({ customerId, amount, paymentMethod = 'Cash', notes = '' }) => {
+  recordRepayment: async ({
+    customerId, amount, paymentMethod = 'Cash', reference = '', notes = '',
+  }) => {
     const customers = await getStored(KEYS.customers);
     const bills = await getStored(KEYS.creditBills);
     const repayments = await getStored(KEYS.repayments);
@@ -385,6 +418,7 @@ export const customersApi = {
       customer_name: customers[custIdx].name,
       amount: payAmount,
       method: paymentMethod,
+      reference: reference.trim(),
       notes,
       at: new Date().toISOString(),
     });
@@ -409,27 +443,28 @@ export const salesApi = {
     const bills = await getStored(KEYS.creditBills);
     const sales = await getStored(KEYS.sales);
 
-    // Re-check stock against what is actually stored right now
+    // Re-check stock and expiry against what is actually stored right now
     for (const cartItem of data.items) {
+      if (!(cartItem.qty > 0)) throw new Error(`Enter a quantity for "${cartItem.name}".`);
       const prod = products.find((p) => p.id === cartItem.id);
-      if (prod && prod.stock < (cartItem.qty || 1)) {
+      if (!prod) continue;
+      if (isExpired(prod)) throw new Error(`"${prod.name}" expired on ${prod.expiry_date}.`);
+      if (prod.stock < cartItem.qty - 0.0005) {
         throw new Error(
           prod.stock <= 0
             ? `"${prod.name}" is out of stock.`
-            : `Only ${prod.stock} of "${prod.name}" left in stock.`
+            : `Only ${qtyLabel(prod, prod.stock)} of "${prod.name}" left in stock.`
         );
       }
     }
 
     const cIdx = data.customer_id ? customers.findIndex((c) => c.id === data.customer_id) : -1;
-    if (data.payment_method === 'Credit') {
-      if (cIdx === -1) throw new Error('Select a registered customer for credit sales.');
-      const c = customers[cIdx];
-      const available = (c.credit_limit || 0) - (c.credit_balance || 0);
-      if (data.total > available + 0.009) {
-        throw new Error(`Exceeds available credit (${money(available)}).`);
-      }
-    }
+    // Validate the payment again here so a bad split can never be stored
+    const payment = buildPayment(data.payment_rows || [], data.total, {
+      customer: cIdx === -1 ? null : customers[cIdx],
+    });
+    if (payment.error) throw new Error(payment.error);
+    const credit = creditPortion(payment);
 
     const saleId = uid('sale');
     const receiptNo = data.receipt_no || data.receiptNo || `RCP-${Date.now().toString().slice(-6)}`;
@@ -437,11 +472,13 @@ export const salesApi = {
     // Snapshot cost on each line so profit stays correct if the product cost changes later
     const items = data.items.map((i) => {
       const prod = products.find((p) => p.id === i.id);
-      return { ...i, cost: prod ? prod.cost || 0 : i.cost || 0 };
+      return { ...i, cost: prod ? prod.cost || 0 : i.cost || 0, sku: prod?.sku || '' };
     });
 
+    const { payment_rows: _rows, ...saleData } = data;
     const saleRecord = {
-      ...data,
+      ...saleData,
+      ...payment,
       items,
       id: saleId,
       receipt_no: receiptNo,
@@ -452,13 +489,13 @@ export const salesApi = {
 
     items.forEach((cartItem) => {
       const prod = products.find((p) => p.id === cartItem.id);
-      if (prod) prod.stock = Math.max(0, prod.stock - (cartItem.qty || 1));
+      if (prod) prod.stock = Math.max(0, round3(prod.stock - cartItem.qty));
     });
 
     if (cIdx !== -1) {
       customers[cIdx].total_spent = (customers[cIdx].total_spent || 0) + data.total;
-      if (data.payment_method === 'Credit') {
-        customers[cIdx].credit_balance = round2((customers[cIdx].credit_balance || 0) + data.total);
+      if (credit > 0) {
+        customers[cIdx].credit_balance = round2((customers[cIdx].credit_balance || 0) + credit);
         bills.unshift({
           id: uid('cb'),
           customer_id: data.customer_id,
@@ -466,9 +503,9 @@ export const salesApi = {
           sale_id: saleId,
           receipt_no: receiptNo,
           date: saleRecord.created_at,
-          total_amount: data.total,
+          total_amount: credit,
           paid_amount: 0,
-          remaining_amount: data.total,
+          remaining_amount: credit,
           status: 'pending',
         });
       }
@@ -492,7 +529,7 @@ export const salesApi = {
       const today = localDateKey(new Date());
       list = list.filter((s) => s.created_at && localDateKey(s.created_at) === today);
     } else if (filter === 'Credit') {
-      list = list.filter((s) => s.payment_method === 'Credit');
+      list = list.filter((s) => creditPortion(s) > 0);
     } else if (filter === 'Refunded') {
       list = list.filter((s) => s.status === 'refunded' || s.status === 'partially_refunded');
     }
@@ -503,7 +540,8 @@ export const salesApi = {
         (s) =>
           (s.receipt_no && s.receipt_no.toLowerCase().includes(q)) ||
           (s.customer_name && s.customer_name.toLowerCase().includes(q)) ||
-          (s.payment_method && s.payment_method.toLowerCase().includes(q))
+          (s.payment_method || '').toLowerCase().includes(q) ||
+          paymentsOf(s).some((p) => `${p.method} ${p.reference || ''}`.toLowerCase().includes(q))
       );
     }
 
@@ -523,7 +561,7 @@ export const salesApi = {
     if (sale.status === 'refunded') throw new Error('This transaction is already fully refunded.');
 
     const refundedQty = sale.refunded_qty || {};
-    const outstanding = (line) => (line.qty || 0) - (refundedQty[line.id] || 0);
+    const outstanding = (line) => round3((line.qty || 0) - (refundedQty[line.id] || 0));
 
     const requested = (items && items.length > 0
       ? items
@@ -540,12 +578,14 @@ export const salesApi = {
       const qty = Math.min(r.qty, outstanding(line));
       if (qty <= 0) throw new Error(`"${line.name}" is already returned.`);
       amount += lineNet({ ...line, qty }) * ratio;
-      refundedQty[line.id] = (refundedQty[line.id] || 0) + qty;
-      returned.push({ id: line.id, name: line.name, qty });
+      refundedQty[line.id] = round3((refundedQty[line.id] || 0) + qty);
+      returned.push({ id: line.id, name: line.name, qty, sell_by: line.sell_by, unit: line.unit });
     }
-    amount = round2(Math.min(amount, sale.total - (sale.refunded_amount || 0)));
-
     const allBack = sale.items.every((l) => outstanding(l) <= 0);
+    const unrefunded = round2(sale.total - (sale.refunded_amount || 0));
+    // Returning the last items gives back exactly what is left, with no rounding drift
+    amount = allBack ? unrefunded : round2(Math.min(amount, unrefunded));
+
     sale.refunded_qty = refundedQty;
     sale.refunded_amount = round2((sale.refunded_amount || 0) + amount);
     sale.status = allBack ? 'refunded' : 'partially_refunded';
@@ -556,33 +596,34 @@ export const salesApi = {
     const products = await getStored(KEYS.products);
     returned.forEach((r) => {
       const prod = products.find((p) => p.id === r.id);
-      if (prod) prod.stock += r.qty;
+      if (prod) prod.stock = round3(prod.stock + r.qty);
     });
 
     const entries = [[KEYS.sales, sales], [KEYS.products, products]];
 
-    // Credit sale: shrink the bill and the customer's debt (never below what is still owed)
-    if (sale.payment_method === 'Credit' && sale.customer_id) {
+    // A return first cancels any unpaid credit from this sale; the rest is handed back
+    let creditCancelled = 0;
+    if (sale.customer_id) {
       const customers = await getStored(KEYS.customers);
       const bills = await getStored(KEYS.creditBills);
       const cust = customers.find((c) => c.id === sale.customer_id);
       const bill = bills.find((b) => b.sale_id === sale.id);
-      let reduction = amount;
       if (bill) {
-        reduction = Math.min(bill.remaining_amount, amount);
-        bill.total_amount = round2(bill.total_amount - amount);
-        bill.remaining_amount = round2(bill.remaining_amount - reduction);
+        creditCancelled = round2(Math.min(bill.remaining_amount, amount));
+        bill.total_amount = round2(bill.total_amount - creditCancelled);
+        bill.remaining_amount = round2(bill.remaining_amount - creditCancelled);
         bill.status = bill.remaining_amount <= 0.01 ? 'paid' : bill.paid_amount > 0 ? 'partial' : 'pending';
       }
       if (cust) {
-        cust.credit_balance = Math.max(0, round2((cust.credit_balance || 0) - reduction));
+        cust.credit_balance = Math.max(0, round2((cust.credit_balance || 0) - creditCancelled));
         cust.total_spent = Math.max(0, round2((cust.total_spent || 0) - amount));
       }
       entries.push([KEYS.customers, customers], [KEYS.creditBills, bills]);
     }
+    sale.refunds[sale.refunds.length - 1].credit_cancelled = creditCancelled;
 
     await multiSave(entries);
-    return { success: true, sale, amount };
+    return { success: true, sale, amount, creditCancelled, handBack: round2(amount - creditCancelled) };
   },
 };
 
@@ -593,6 +634,9 @@ const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 export function rangeBounds(range, from, to) {
   const now = new Date();
   const today = startOfDay(now);
+  if (range === 'All Time') {
+    return { start: new Date(2000, 0, 1), end: new Date(today.getTime() + DAY) };
+  }
   if (range === 'Today') return { start: today, end: new Date(today.getTime() + DAY) };
   if (range === 'This Week') {
     const monday = new Date(today.getTime() - ((today.getDay() + 6) % 7) * DAY);
@@ -640,21 +684,26 @@ export const reportsApi = {
       const net = Math.max(0, (s.total || 0) - (s.refunded_amount || 0));
       if (s.status !== 'refunded') transactions += 1;
       revenue += net;
-      payments[s.payment_method] = (payments[s.payment_method] || 0) + net;
+      const share = s.total > 0 ? net / s.total : 0; // refunds reduce each method evenly
+      for (const p of paymentsOf(s)) {
+        payments[p.method] = (payments[p.method] || 0) + p.amount * share;
+      }
 
       const created = new Date(s.created_at);
       const bucket = hourly ? created.getHours() : Math.floor((startOfDay(created) - start) / DAY);
       if (bucket >= 0 && bucket < bucketCount) series[bucket] += net;
 
       for (const l of s.items || []) {
-        const qty = (l.qty || 0) - (rq[l.id] || 0);
+        const qty = round3((l.qty || 0) - (rq[l.id] || 0));
         if (qty <= 0) continue;
-        itemsSold += qty;
+        itemsSold += itemUnits(l, qty);
         const lineRevenue = lineNet({ ...l, qty }) * ratio;
         cost += qty * (l.cost ?? costById[l.id] ?? 0);
         const key = l.id || l.name;
-        top[key] = top[key] || { id: key, name: l.name, qty_sold: 0, revenue: 0 };
-        top[key].qty_sold += qty;
+        top[key] = top[key] || {
+          id: key, name: l.name, sell_by: l.sell_by, unit: l.unit, qty_sold: 0, revenue: 0,
+        };
+        top[key].qty_sold = round3(top[key].qty_sold + qty);
         top[key].revenue += lineRevenue;
       }
     }
@@ -666,7 +715,6 @@ export const reportsApi = {
       return i % Math.ceil(bucketCount / 6) === 0 ? String(d.getDate()) : '';
     });
 
-    const threshold = (p) => p.low_stock_threshold || 5;
     return {
       total_revenue: round2(revenue),
       total_transactions: transactions,
@@ -679,8 +727,11 @@ export const reportsApi = {
         .slice(0, 10)
         .map((p) => ({ ...p, revenue: round2(p.revenue) })),
       series: { labels, data: series.map(round2), unit: hourly ? 'hour' : 'day' },
-      low_stock_count: products.filter((p) => p.stock > 0 && p.stock <= threshold(p)).length,
-      out_of_stock_count: products.filter((p) => p.stock <= 0).length,
+      low_stock_items: products.filter(isLowStock),
+      out_of_stock_items: products.filter(isOutOfStock),
+      expiring_items: products
+        .filter((p) => ['expired', 'soon'].includes(expiryInfo(p)?.status))
+        .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date)),
       period_label: `${localDateKey(start)} to ${localDateKey(new Date(end.getTime() - DAY))}`,
     };
   },
