@@ -136,6 +136,23 @@ export const INITIAL_PRODUCTS = [
   },
 ];
 
+// Real photos for the sample products, bundled with the app (credits: assets/demo-products/CREDITS.md).
+// Copied into the product photo folder when the sample data is loaded.
+export const DEMO_PRODUCT_IMAGES = {
+  'prod-001': require('../../assets/demo-products/tea.jpg'),
+  'prod-002': require('../../assets/demo-products/milk.jpg'),
+  'prod-003': require('../../assets/demo-products/cola.jpg'),
+  'prod-004': require('../../assets/demo-products/iced-latte.jpg'),
+  'prod-005': require('../../assets/demo-products/water.jpg'),
+  'prod-006': require('../../assets/demo-products/kottu.jpg'),
+  'prod-007': require('../../assets/demo-products/egg-sandwich.jpg'),
+  'prod-008': require('../../assets/demo-products/croissant.jpg'),
+  'prod-009': require('../../assets/demo-products/cassava-chips.jpg'),
+  'prod-010': require('../../assets/demo-products/basmati-rice.jpg'),
+  'prod-011': require('../../assets/demo-products/bread.jpg'),
+  'prod-012': require('../../assets/demo-products/usb-c-cable.jpg'),
+};
+
 const now = new Date();
 const todayIso = now.toISOString();
 const yesterdayIso = new Date(Date.now() - 86400000).toISOString();

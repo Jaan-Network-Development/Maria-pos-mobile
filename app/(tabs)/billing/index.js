@@ -44,12 +44,15 @@ function ProductCard({ item, onPress, maxWidth }) {
     >
       {!!item.image && <ProductImage image={item.image} style={styles.productImage} />}
       <Text style={styles.productName} numberOfLines={2}>{item.name}</Text>
-      <Text style={styles.productPrice}>{priceLabel(item)}</Text>
       {item.discount_value > 0 && <Text style={styles.productDiscount}>{discountLabel(item)}</Text>}
-      <View style={[styles.stockBadge, isOut ? styles.stockOut : isLow ? styles.stockLow : styles.stockOk]}>
-        <Text style={styles.stockBadgeText}>
-          {isOut ? 'Out of stock' : isLow ? `Low: ${stock}` : stock}
-        </Text>
+      {/* Price and stock share one row, pinned to the bottom so cards in a row line up */}
+      <View style={styles.priceRow}>
+        <Text style={styles.productPrice} numberOfLines={1} adjustsFontSizeToFit>{priceLabel(item)}</Text>
+        <View style={[styles.stockBadge, { marginTop: 0, alignSelf: 'center' }, isOut ? styles.stockOut : isLow ? styles.stockLow : styles.stockOk]}>
+          <Text style={styles.stockBadgeText} numberOfLines={1}>
+            {isOut ? 'Out' : isLow ? `Low: ${stock}` : stock}
+          </Text>
+        </View>
       </View>
       {expiry && expiry.status !== 'ok' && (
         <View style={[styles.stockBadge, expired ? styles.stockOut : styles.stockLow]}>
@@ -221,14 +224,25 @@ export default function BillingScreen() {
     />
   );
 
+  // Returns false when the scan was rejected, so the scanner gives an error vibration
   const handleScanned = async (code) => {
-    const product = await productsApi.findByBarcode(code);
-    if (!product) { setScanHint(`No product with barcode ${code}`); return; }
-    if (isOutOfStock(product)) { setScanHint(`${product.name} is out of stock`); return; }
-    if (isExpired(product)) { setScanHint(`${product.name} has expired`); return; }
-    if (isWeighted(product)) { setScannerOpen(false); openWeight(product); return; }
-    if (addItem(product)) setScanHint(`Added: ${product.name}`);
-    else setScanHint(`Stock limit reached for ${product.name}`);
+    let product;
+    try {
+      product = await productsApi.findByBarcode(code);
+    } catch (e) {
+      setScanHint(`Could not look up ${code}: ${e.message}`);
+      return false;
+    }
+    if (!product) { setScanHint(`No product with barcode ${code}`); return false; }
+    if (isOutOfStock(product)) { setScanHint(`${product.name} is out of stock`); return false; }
+    if (isExpired(product)) { setScanHint(`${product.name} has expired`); return false; }
+    if (isWeighted(product)) { setScannerOpen(false); openWeight(product); return true; }
+    if (addItem(product)) {
+      setScanHint(`Added: ${product.name} (${inCartQty(product.id) + 1} in cart)`);
+      return true;
+    }
+    setScanHint(`Stock limit reached for ${product.name}`);
+    return false;
   };
 
   // Park active cart
@@ -690,14 +704,21 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.08,
     shadowRadius: 3,
-    justifyContent: 'space-between',
-    minHeight: 110,
+    minHeight: 96,
   },
   productCardOut: { opacity: 0.45 },
-  productImage: { width: '100%', height: 96, marginBottom: Spacing.sm },
-  productDiscount: { fontSize: FontSizes.xs, fontWeight: '700', color: Colors.success, marginTop: 2 },
+  productImage: { width: '100%', height: 96, borderRadius: Radius.sm, marginBottom: Spacing.sm },
+  productDiscount: { fontSize: FontSizes.xs, fontWeight: '700', color: Colors.success },
   productName: { fontSize: FontSizes.sm, fontWeight: '600', color: Colors.textPrimary, marginBottom: 4 },
-  productPrice: { fontSize: FontSizes.sm, fontWeight: '800', color: Colors.accent },
+  priceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+    marginTop: 'auto', // push to the bottom of the card
+    paddingTop: Spacing.sm,
+  },
+  productPrice: { flexShrink: 1, fontSize: FontSizes.sm, fontWeight: '800', color: Colors.accent },
   stockBadge: { alignSelf: 'flex-start', borderRadius: Radius.sm, paddingHorizontal: 6, paddingVertical: 2, marginTop: 4 },
   stockOk: { backgroundColor: Colors.successLight },
   stockLow: { backgroundColor: Colors.warningLight },

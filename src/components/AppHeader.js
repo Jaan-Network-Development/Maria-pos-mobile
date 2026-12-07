@@ -57,10 +57,11 @@ const styles = StyleSheet.create({
   headerWithLogo: {
     paddingVertical: Spacing.xs,
   },
+  // Fixed size (400:180 ratio of assets/logo-header.png) so Android can't scale it up
   logo: {
-    height: 52,
-    aspectRatio: 400 / 180, // matches assets/logo-header.png
-    maxWidth: '100%', // shrinks (still contained) when the right-side buttons need room
+    height: 40,
+    width: 89,
+    marginLeft: -Spacing.xs, // sit closer to the left edge
   },
   iconBadge: {
     width: 32,

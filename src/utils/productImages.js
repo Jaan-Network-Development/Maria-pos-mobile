@@ -1,6 +1,7 @@
 // Product photos are kept as files in the app's document folder. Only the file name is stored
 // with the product, because the folder's full path can change between app updates.
 import { Platform } from 'react-native';
+import { Asset } from 'expo-asset';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -40,6 +41,37 @@ export async function pickProductImage(source = 'library') {
   folder.create({ idempotent: true, intermediates: true });
   const name = `p-${Date.now()}.jpg`;
   await new File(out.uri).copy(new File(folder, name));
+  return name;
+}
+
+// Copies a photo bundled with the app (a require()'d asset) into the product photo folder,
+// so it is stored and shown like one the user picked. Resolves to the value to store on the product.
+export async function installBundledImage(assetModule, name) {
+  const asset = Asset.fromModule(assetModule);
+  // In Android release builds, bundled images are app resources: expo-asset gives a bare resource
+  // name (e.g. "assets_demoproducts_tea") as localUri and marks it downloaded, which can't be copied
+  // as a file. Clearing that makes downloadAsync copy the resource into a real cache file first.
+  if (Platform.OS === 'android' && asset.localUri && !asset.localUri.includes(':')) {
+    asset.downloaded = false;
+    asset.localUri = null;
+  }
+  await asset.downloadAsync();
+
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(asset.uri)).blob();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(reader.result); // data:image/jpeg;base64,...
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  const folder = new Directory(Paths.document, FOLDER);
+  folder.create({ idempotent: true, intermediates: true });
+  const dest = new File(folder, name);
+  if (dest.exists) dest.delete(); // reloading sample data replaces the old copy
+  await new File(asset.localUri || asset.uri).copy(dest);
   return name;
 }
 
