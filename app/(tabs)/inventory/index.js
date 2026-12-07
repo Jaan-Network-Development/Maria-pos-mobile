@@ -53,21 +53,22 @@ function ProductRow({ item, onEdit, onDelete, onAdjust, isGrid }) {
             {expiry.label}
           </Text>
         )}
+        {/* Actions sit in a row under the SKU line */}
+        <View style={styles.rowActions}>
+          <TouchableOpacity style={styles.editBtn} onPress={() => onAdjust(item)} accessibilityLabel="Adjust stock">
+            <Icon name="download-outline" size={18} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.editBtn} onPress={() => onEdit(item)} accessibilityLabel="Edit product">
+            <Icon name="create-outline" size={18} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.deleteBtn} onPress={() => onDelete(item)} accessibilityLabel="Delete product">
+            <Icon name="trash-outline" size={18} color={Colors.danger} />
+          </TouchableOpacity>
+        </View>
       </View>
       <View style={styles.rowRight}>
         <Text style={styles.rowPrice}>{priceLabel(item)}</Text>
         <StockBadge item={item} />
-      </View>
-      <View style={styles.rowActions}>
-        <TouchableOpacity style={styles.editBtn} onPress={() => onAdjust(item)}>
-          <Icon name="download-outline" size={18} color={Colors.textPrimary} />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.editBtn} onPress={() => onEdit(item)}>
-          <Icon name="create-outline" size={18} color={Colors.textPrimary} />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.deleteBtn} onPress={() => onDelete(item)}>
-          <Icon name="trash-outline" size={18} color={Colors.danger} />
-        </TouchableOpacity>
       </View>
     </View>
   );
@@ -659,7 +660,7 @@ const styles = StyleSheet.create({
   },
   rowName: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary },
   rowSku: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2 },
-  rowRight: { alignItems: 'flex-end', marginHorizontal: Spacing.sm, maxWidth: 130 },
+  rowRight: { alignItems: 'flex-end', alignSelf: 'flex-start', marginLeft: Spacing.sm, maxWidth: 130 },
   rowDiscount: { fontSize: FontSizes.xs, color: Colors.success, fontWeight: '700', marginTop: 2 },
   imageBtn: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
@@ -667,9 +668,9 @@ const styles = StyleSheet.create({
   },
   imageBtnText: { color: Colors.accent, fontWeight: '700', fontSize: FontSizes.sm },
   rowPrice: { fontSize: FontSizes.md, fontWeight: '800', color: Colors.accent, marginBottom: 4 },
-  rowActions: { gap: Spacing.xs },
-  editBtn: { padding: 6 },
-  deleteBtn: { padding: 6 },
+  rowActions: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm },
+  editBtn: { padding: 6, borderRadius: Radius.sm, backgroundColor: Colors.surfaceMuted },
+  deleteBtn: { padding: 6, borderRadius: Radius.sm, backgroundColor: Colors.dangerLight },
   editBtnText: { fontSize: 16 },
   deleteBtnText: { fontSize: 16 },
 

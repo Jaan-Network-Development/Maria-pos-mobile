@@ -5,13 +5,14 @@ import * as SecureStore from 'expo-secure-store';
 import {
   INITIAL_PRODUCTS,
   INITIAL_SALES,
+  DEMO_PRODUCT_IMAGES,
 } from './dummyData';
 import {
   lineNet, localDateKey, parseDateKey, money, setCurrency, round2, round3, qtyLabel,
   itemUnits, isLowStock, isOutOfStock, isExpired, expiryInfo,
 } from '../utils/format';
 import { paymentsOf, creditPortion, buildPayment } from '../utils/payments';
-import { deleteProductImage } from '../utils/productImages';
+import { deleteProductImage, installBundledImage } from '../utils/productImages';
 
 const KEYS = {
   products: '@mariapos_products_v1',
@@ -156,8 +157,20 @@ export const dataApi = {
   },
 
   loadDemo: async () => {
+    // Give each sample product its bundled photo. A photo that fails to copy is skipped,
+    // so the sample data still loads (that product just shows the placeholder).
+    const products = await Promise.all(INITIAL_PRODUCTS.map(async (p) => {
+      const photo = DEMO_PRODUCT_IMAGES[p.id];
+      if (!photo) return p;
+      try {
+        return { ...p, image: await installBundledImage(photo, `demo-${p.id}.jpg`) };
+      } catch (e) {
+        console.log(`Sample photo for ${p.id} could not be added:`, e);
+        return p;
+      }
+    }));
     await multiSave([
-      [KEYS.products, INITIAL_PRODUCTS],
+      [KEYS.products, products],
       [KEYS.customers, []],
       [KEYS.sales, INITIAL_SALES],
       [KEYS.creditBills, []],
@@ -209,8 +222,17 @@ export const productsApi = {
   findByBarcode: async (code) => {
     const c = (code || '').trim();
     if (!c) return null;
+    // iOS reports 12-digit UPC-A codes as 13-digit EAN-13 with a leading 0 (and some scanners
+    // do the reverse), so treat "0" + UPC-A and the UPC-A itself as the same barcode
+    const variants = new Set([c]);
+    if (/^0\d{12}$/.test(c)) variants.add(c.slice(1));
+    if (/^\d{12}$/.test(c)) variants.add(`0${c}`);
     const items = await getStored(KEYS.products);
-    return items.find((p) => (p.barcode || '').trim() === c || (p.sku || '').trim() === c) || null;
+    return (
+      items.find((p) => variants.has((p.barcode || '').trim())) ||
+      items.find((p) => (p.sku || '').trim().toLowerCase() === c.toLowerCase()) ||
+      null
+    );
   },
 
   create: async (data) => {

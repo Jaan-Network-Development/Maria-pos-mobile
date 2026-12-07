@@ -47,7 +47,10 @@
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
-          "android": { "image": "./assets/splash-icon-android.png", "imageWidth": 288 },
+          "android": {
+            "image": "./assets/splash-icon-android.png",
+            "imageWidth": 288
+          },
           "imageWidth": 260,
           "resizeMode": "contain",
           "backgroundColor": "#FFFFFF"
@@ -61,7 +64,8 @@
           "microphonePermission": false
         }
       ],
-      "./plugins/withBuildConfig"
+      "./plugins/withBuildConfig",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": false
