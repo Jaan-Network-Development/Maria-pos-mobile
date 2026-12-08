@@ -22,6 +22,47 @@ export const qtyLabel = (item, qty = item.qty) => {
   const unit = unitOf(item);
   return `${unit === 'g' ? round3(qty) : (Number(qty) || 0).toFixed(3)} ${unit}`;
 };
+// ── Cases ──
+// Products sold by piece can also come in cases (case_size pieces each). Stock, prices and
+// quantities stay in pieces; cases only change how a quantity is entered and shown.
+export const caseSize = (item) => {
+  if (isWeighted(item)) return 0;
+  const n = parseInt(item?.case_size, 10);
+  return n >= 2 ? n : 0;
+};
+export const splitCases = (item, qty = item.qty) => {
+  const size = caseSize(item);
+  const total = Math.max(0, Math.round(Number(qty) || 0));
+  return size ? { cases: Math.floor(total / size), pieces: total % size } : { cases: 0, pieces: total };
+};
+// "2 cs + 5 pcs" for case products (compact: "2cs+5"), otherwise the same as qtyLabel
+export const packLabel = (item, qty = item.qty, compact = false) => {
+  if (!caseSize(item)) return qtyLabel(item, qty);
+  const { cases, pieces } = splitCases(item, qty);
+  if (!cases) return compact ? String(pieces) : `${pieces} pcs`;
+  if (!pieces) return compact ? `${cases}cs` : `${cases} cs`;
+  return compact ? `${cases}cs+${pieces}` : `${cases} cs + ${pieces} pcs`;
+};
+
+// ── Price types ──
+// Wholesale customers pay the product's wholesale price; products without one fall back to retail.
+export const PRICE_TYPES = [
+  { key: 'retail', label: 'Retail' },
+  { key: 'wholesale', label: 'Wholesale' },
+];
+export const retailPrice = (item) => Number(item?.retail_price ?? item?.price) || 0;
+export const hasWholesale = (item) => (Number(item?.wholesale_price) || 0) > 0;
+// The product (or cart line) priced for 'retail' or 'wholesale'
+export const priceFor = (item, priceType = 'retail') => {
+  const wholesale = priceType === 'wholesale' && hasWholesale(item);
+  return {
+    ...item,
+    retail_price: retailPrice(item),
+    price: wholesale ? Number(item.wholesale_price) : retailPrice(item),
+    price_type: wholesale ? 'wholesale' : 'retail',
+  };
+};
+
 export const priceLabel = (item) =>
   `${money(item.price)}${isWeighted(item) ? ` / ${unitOf(item)}` : ''}`;
 // A weighed line counts as one item; counted lines count every piece
@@ -70,6 +111,24 @@ export const parseDateKey = (s) => {
   if (!m) return null;
   const d = new Date(+m[1], +m[2] - 1, +m[3]);
   return localDateKey(d) === s.trim() ? d : null;
+};
+
+// ── Credit due dates ──
+export const DEFAULT_PAYMENT_DAYS = 30;
+export const addDays = (d, n) => {
+  const x = new Date(d);
+  return new Date(x.getFullYear(), x.getMonth(), x.getDate() + n);
+};
+// Bills made before due dates existed are due the customer's payment days after the sale
+export const dueDateKey = (bill, customer) => bill.due_date
+  || localDateKey(addDays(bill.date, Number(customer?.payment_days ?? DEFAULT_PAYMENT_DAYS)));
+// Whole days an unpaid bill is past its due date (0 = paid, or not due yet)
+export const daysLate = (bill, customer, now = new Date()) => {
+  if (!((bill.remaining_amount || 0) > 0.01)) return 0;
+  const due = parseDateKey(dueDateKey(bill, customer));
+  if (!due) return 0;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.max(0, Math.round((today - due) / 86400000));
 };
 
 // ── Stock & expiry ──

@@ -7,17 +7,18 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCart } from '../../../src/context/CartContext';
 import { useAuth } from '../../../src/context/AuthContext';
-import { productsApi, salesApi, settingsApi, STORAGE_PARKED_CARTS } from '../../../src/services/api';
+import { productsApi, salesApi, settingsApi, customersApi, STORAGE_PARKED_CARTS } from '../../../src/services/api';
 import { printerService } from '../../../src/services/printerService';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
 import {
-  lineNet, money, qtyLabel, priceLabel, discountLabel, isWeighted, isLowStock, isOutOfStock,
-  expiryInfo, isExpired, round3,
+  lineNet, money, priceLabel, discountLabel, isWeighted, isLowStock, isOutOfStock,
+  expiryInfo, isExpired, round3, priceFor, caseSize, packLabel,
 } from '../../../src/utils/format';
 import { paymentLabel } from '../../../src/utils/payments';
 import ProductImage from '../../../src/components/ProductImage';
 import LineEditor from '../../../src/components/LineEditor';
 import PaymentForm from '../../../src/components/PaymentForm';
+import CustomersPanel from '../../../src/components/CustomersPanel';
 import DiscountInput from '../../../src/components/DiscountInput';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
@@ -28,12 +29,12 @@ import Icon from '../../../src/components/Icon';
 import { useResponsive } from '../../../src/utils/responsive';
 
 // ─── Product Card ────────────────────────────────────────────
-function ProductCard({ item, onPress, maxWidth }) {
+function ProductCard({ item, priceType, onPress, maxWidth }) {
   const isOut = isOutOfStock(item);
   const isLow = isLowStock(item);
   const expiry = expiryInfo(item);
   const expired = expiry?.status === 'expired';
-  const stock = qtyLabel(item, item.stock);
+  const stock = packLabel(item, item.stock, true);
 
   return (
     <TouchableOpacity
@@ -47,7 +48,7 @@ function ProductCard({ item, onPress, maxWidth }) {
       {item.discount_value > 0 && <Text style={styles.productDiscount}>{discountLabel(item)}</Text>}
       {/* Price and stock share one row, pinned to the bottom so cards in a row line up */}
       <View style={styles.priceRow}>
-        <Text style={styles.productPrice} numberOfLines={1} adjustsFontSizeToFit>{priceLabel(item)}</Text>
+        <Text style={styles.productPrice} numberOfLines={1} adjustsFontSizeToFit>{priceLabel(priceFor(item, priceType))}</Text>
         <View style={[styles.stockBadge, { marginTop: 0, alignSelf: 'center' }, isOut ? styles.stockOut : isLow ? styles.stockLow : styles.stockOk]}>
           <Text style={styles.stockBadgeText} numberOfLines={1}>
             {isOut ? 'Out' : isLow ? `Low: ${stock}` : stock}
@@ -66,6 +67,7 @@ function ProductCard({ item, onPress, maxWidth }) {
 // ─── Cart Item Row ────────────────────────────────────────────
 function CartItemRow({ item, onQtyChange, onRemove, onEdit }) {
   const weighted = isWeighted(item);
+  const size = caseSize(item);
   const discount = discountLabel(item);
   return (
     <View style={styles.cartRow}>
@@ -86,7 +88,7 @@ function CartItemRow({ item, onQtyChange, onRemove, onEdit }) {
             </TouchableOpacity>
           )}
           <TouchableOpacity onPress={() => onEdit(item)} style={weighted && styles.weightBtn}>
-            <Text style={styles.qtyText}>{qtyLabel(item)}</Text>
+            <Text style={styles.qtyText}>{packLabel(item)}</Text>
           </TouchableOpacity>
           {!weighted && (
             <TouchableOpacity style={styles.qtyBtn} onPress={() => onQtyChange(item.id, item.qty + 1)}>
@@ -94,6 +96,12 @@ function CartItemRow({ item, onQtyChange, onRemove, onEdit }) {
             </TouchableOpacity>
           )}
         </View>
+        {size > 0 && (
+          <TouchableOpacity style={styles.discountBtn} onPress={() => onQtyChange(item.id, item.qty + size)}>
+            <Icon name="cube-outline" size={14} color={Colors.accent} />
+            <Text style={styles.discountBtnText}>+1 Case</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity style={styles.discountBtn} onPress={() => onEdit(item)}>
           <Icon name="pricetag-outline" size={14} color={Colors.accent} />
           <Text style={styles.discountBtnText}>{weighted ? 'Edit' : 'Discount'}</Text>
@@ -116,7 +124,9 @@ export default function BillingScreen() {
 
   const { user } = useAuth();
   const { items, addItem, removeItem, updateQty, updateLineDiscount, clearCart,
-    subtotal, discountAmount, total, itemCount, discount, setDiscount, loadItems } = useCart();
+    subtotal, discountAmount, total, itemCount, discount, setDiscount, loadItems,
+    customer, setCustomer, priceType } = useCart();
+  const [pickingCustomer, setPickingCustomer] = useState(false);
 
   const [products, setProducts] = useState([]);
   const [search, setSearch] = useState('');
@@ -182,12 +192,14 @@ export default function BillingScreen() {
 
   const inCartQty = (id) => items.find((i) => i.id === id)?.qty || 0;
 
-  // New weighed items need a weight; an existing line keeps its discount
-  const openWeight = (product) => {
+  // New weighed items need a weight and case items cases + pieces; an existing line keeps its discount
+  const openQtyEditor = (product) => {
     const line = items.find((i) => i.id === product.id);
     setEditor({
       isNew: true,
-      line: line ? { ...product, discount_type: line.discount_type, discount_value: line.discount_value } : product,
+      line: line
+        ? { ...priceFor(product, priceType), discount_type: line.discount_type, discount_value: line.discount_value }
+        : priceFor(product, priceType),
     });
   };
 
@@ -196,7 +208,7 @@ export default function BillingScreen() {
       Alert.alert('Expired Product', `"${product.name}" expired on ${product.expiry_date} and cannot be sold.`);
       return;
     }
-    if (isWeighted(product)) { openWeight(product); return; }
+    if (isWeighted(product) || caseSize(product)) { openQtyEditor(product); return; }
     if (!addItem(product)) {
       Alert.alert('Stock Limit', `Only ${product.stock} of "${product.name}" in stock.`);
     }
@@ -236,7 +248,7 @@ export default function BillingScreen() {
     if (!product) { setScanHint(`No product with barcode ${code}`); return false; }
     if (isOutOfStock(product)) { setScanHint(`${product.name} is out of stock`); return false; }
     if (isExpired(product)) { setScanHint(`${product.name} has expired`); return false; }
-    if (isWeighted(product)) { setScannerOpen(false); openWeight(product); return true; }
+    if (isWeighted(product)) { setScannerOpen(false); openQtyEditor(product); return true; }
     if (addItem(product)) {
       setScanHint(`Added: ${product.name} (${inCartQty(product.id) + 1} in cart)`);
       return true;
@@ -258,6 +270,8 @@ export default function BillingScreen() {
         date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         items: [...items],
         discount,
+        customer_id: customer?.id || null,
+        customer_name: customer?.name || '',
         subtotal,
         total,
       },
@@ -283,7 +297,7 @@ export default function BillingScreen() {
       if (isExpired(prod)) { notes.push(`${i.name}: expired`); return; }
       const qty = round3(Math.min(i.qty, prod.stock));
       if (qty <= 0) { notes.push(`${i.name}: out of stock`); return; }
-      if (qty < i.qty) notes.push(`${i.name}: reduced to ${qtyLabel(prod, qty)} (stock)`);
+      if (qty < i.qty) notes.push(`${i.name}: reduced to ${packLabel(prod, qty)} (stock)`);
       restored.push({
         ...prod,
         qty,
@@ -291,7 +305,10 @@ export default function BillingScreen() {
         discount_value: i.discount_value ?? i.itemDiscount ?? 0,
       });
     });
-    loadItems(restored, parked.discount || 0);
+    // Prices follow the customer's current price type
+    const parkedCustomer = parked.customer_id ? await customersApi.get(parked.customer_id) : null;
+    if (parked.customer_id && !parkedCustomer) notes.push(`Customer ${parked.customer_name}: no longer exists`);
+    loadItems(restored, parked.discount || 0, parkedCustomer);
 
     const remaining = parkedCarts.filter((p) => p.id !== parked.id);
     await AsyncStorage.setItem(STORAGE_PARKED_CARTS, JSON.stringify(remaining));
@@ -304,6 +321,21 @@ export default function BillingScreen() {
     if (items.length === 0) {
       Alert.alert('Empty Cart', 'Add items before checking out.');
       return;
+    }
+    // Pick up any balance or price-type change made since the customer was chosen
+    if (customer) {
+      const fresh = await customersApi.get(customer.id);
+      if (!fresh) {
+        setCustomer(null);
+        Alert.alert('Customer Removed', `${customer.name} no longer exists. The bill is now for a walk-in customer.`);
+        return;
+      }
+      if (fresh.price_type !== customer.price_type) {
+        setCustomer(fresh);
+        Alert.alert('Prices Updated', `${fresh.name}'s price type changed, so the cart prices were updated. Check the total and checkout again.`);
+        return;
+      }
+      setCustomer(fresh);
     }
     // On phones the cart itself is a modal; iOS cannot present a second modal until it has dismissed
     if (cartVisible) {
@@ -324,7 +356,10 @@ export default function BillingScreen() {
           name: i.name,
           qty: i.qty,
           price: i.price,
+          retail_price: i.retail_price ?? i.price,
+          price_type: i.price_type || 'retail',
           sell_by: i.sell_by || 'unit',
+          case_size: caseSize(i),
           unit: i.unit || 'pcs',
           discount_type: i.discount_type || 'percent',
           discount_value: i.discount_value || 0,
@@ -337,6 +372,7 @@ export default function BillingScreen() {
         cashier: user?.full_name || user?.username || 'Admin',
         customer_id: customer?.id || null,
         customer_name: customer?.name || 'Walk-in Customer',
+        price_type: priceType,
         payment_rows: paymentRows,
         receipt_no: receiptNo,
       };
@@ -381,8 +417,46 @@ export default function BillingScreen() {
     }
   };
 
+  // Choosing a wholesale customer re-prices the whole cart
+  const chooseCustomer = (c) => {
+    setPickingCustomer(false);
+    const before = priceType;
+    setCustomer(c);
+    const after = c?.price_type === 'wholesale' ? 'wholesale' : 'retail';
+    if (items.length > 0 && before !== after) {
+      Alert.alert('Prices Updated', `The cart now uses ${after} prices.`);
+    }
+  };
+
+  const renderCustomerBar = () => (
+    <View style={styles.customerSelectorBar}>
+      <Icon name="storefront-outline" size={20} color={Colors.accent} />
+      <View style={{ flex: 1, marginLeft: Spacing.sm }}>
+        <Text style={styles.customerSelectLabel}>
+          CUSTOMER • {priceType === 'wholesale' ? 'WHOLESALE' : 'RETAIL'} PRICES
+        </Text>
+        <Text style={styles.customerSelectName} numberOfLines={1}>{customer ? customer.name : 'Walk-in'}</Text>
+        {customer?.credit_balance > 0.009 && (
+          <Text style={styles.customerSelectDebt}>Owes {money(customer.credit_balance)}</Text>
+        )}
+      </View>
+      {customer && (
+        <TouchableOpacity style={[styles.changeCustBtn, { marginRight: Spacing.xs }]} onPress={() => chooseCustomer(null)}>
+          <Text style={styles.changeCustBtnText}>Walk-in</Text>
+        </TouchableOpacity>
+      )}
+      <TouchableOpacity style={styles.changeCustBtn} onPress={() => setPickingCustomer(true)}>
+        <Text style={styles.changeCustBtnText}>{customer ? 'Change' : 'Select'}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   // Cart Panel
-  const renderCartPanel = () => (
+  const renderCartPanel = () => (pickingCustomer ? (
+    <View style={[styles.cartPanel, showSideCart && styles.cartPanelTablet]}>
+      <CustomersPanel onSelect={chooseCustomer} onClose={() => setPickingCustomer(false)} />
+    </View>
+  ) : (
     <View style={[styles.cartPanel, showSideCart && styles.cartPanelTablet]}>
       <View style={styles.cartHeader}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm }}>
@@ -399,6 +473,8 @@ export default function BillingScreen() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {renderCustomerBar()}
 
       {items.length === 0 ? (
         <View style={styles.emptyCart}>
@@ -455,7 +531,7 @@ export default function BillingScreen() {
         <Icon name="arrow-forward" size={18} color={Colors.textOnAccent} />
       </TouchableOpacity>
     </View>
-  );
+  ));
 
   return (
     <Screen>
@@ -516,7 +592,7 @@ export default function BillingScreen() {
               numColumns={numColumns}
               key={`grid-${numColumns}`}
               renderItem={({ item }) => (
-                <ProductCard item={item} onPress={handleAddProduct} maxWidth={`${100 / numColumns - 2}%`} />
+                <ProductCard item={item} priceType={priceType} onPress={handleAddProduct} maxWidth={`${100 / numColumns - 2}%`} />
               )}
               contentContainerStyle={styles.productGrid}
               showsVerticalScrollIndicator={false}
@@ -575,6 +651,8 @@ export default function BillingScreen() {
             {paymentModal && (
               <PaymentForm
                 total={total}
+                customer={customer}
+                onCustomerChange={setCustomer}
                 processing={processing}
                 onCancel={() => setPaymentModal(false)}
                 onConfirm={handleConfirmSale}
@@ -602,6 +680,7 @@ export default function BillingScreen() {
               {parkedCarts.map((p) => (
                 <View key={p.id} style={styles.parkedItemRow}>
                   <View style={{ flex: 1 }}>
+                    {!!p.customer_name && <Text style={styles.parkedCust}>{p.customer_name}</Text>}
                     <Text style={styles.parkedSub}>{p.items?.length || 0} items • {p.date}</Text>
                   </View>
                   <Text style={styles.parkedTotal}>{money(p.total)}</Text>
