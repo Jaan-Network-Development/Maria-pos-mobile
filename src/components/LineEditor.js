@@ -4,7 +4,9 @@ import {
   KeyboardAvoidingView, Platform, Alert,
 } from 'react-native';
 import { Colors, FontSizes, Spacing, Radius } from '../theme/colors';
-import { isWeighted, unitOf, qtyLabel, priceLabel, lineNet, money, round3 } from '../utils/format';
+import {
+  isWeighted, unitOf, priceLabel, lineNet, money, round3, caseSize, splitCases, packLabel,
+} from '../utils/format';
 import DiscountInput from './DiscountInput';
 
 const QUICK = { kg: [0.25, 0.5, 1, 2], g: [100, 250, 500, 1000], L: [0.25, 0.5, 1, 2] };
@@ -12,16 +14,24 @@ const QUICK = { kg: [0.25, 0.5, 1, 2], g: [100, 250, 500, 1000], L: [0.25, 0.5, 
 // Enter a weight and/or a discount for one product. A plain overlay rather than a Modal, so it
 // can be shown inside the cart modal (iOS cannot reliably stack two modals).
 // line: product or cart line. alreadyInCart > 0 means the entered qty is added to it.
+// Products sold in cases are entered as cases + pieces; everything is stored in pieces.
 export default function LineEditor({ line, isNew, alreadyInCart = 0, onSave, onClose }) {
   const weighted = isWeighted(line);
   const unit = unitOf(line);
+  const size = caseSize(line);
   const [qty, setQty] = useState(isNew ? (weighted ? '' : '1') : String(line.qty));
+  const start = isNew ? { cases: 1, pieces: 0 } : splitCases(line);
+  const [cases, setCases] = useState(String(start.cases));
+  const [pieces, setPieces] = useState(String(start.pieces));
   const [discount, setDiscount] = useState({
     type: line.discount_type || 'percent',
     value: line.discount_value || 0,
   });
 
-  const number = weighted ? round3(parseFloat(qty)) : parseInt(qty, 10);
+  const whole = (v) => (/^\d*$/.test(v.trim()) ? parseInt(v, 10) || 0 : NaN);
+  const number = size
+    ? whole(cases) * size + whole(pieces)
+    : weighted ? round3(parseFloat(qty)) : parseInt(qty, 10);
   const preview = lineNet({
     ...line,
     qty: number > 0 ? number : 0,
@@ -33,7 +43,7 @@ export default function LineEditor({ line, isNew, alreadyInCart = 0, onSave, onC
   const save = () => {
     if (!(number > 0)) { Alert.alert('Quantity', `Enter the ${weighted ? 'weight' : 'quantity'}.`); return; }
     if (number > available) {
-      Alert.alert('Stock Limit', `Only ${qtyLabel(line, Math.max(0, available))} more available.`);
+      Alert.alert('Stock Limit', `Only ${packLabel(line, Math.max(0, available))} more available.`);
       return;
     }
     if (discount.type === 'percent' && discount.value > 100) {
@@ -61,10 +71,26 @@ export default function LineEditor({ line, isNew, alreadyInCart = 0, onSave, onC
           <Text style={styles.title}>{line.name}</Text>
           <Text style={styles.sub}>
             {priceLabel(line)}
-            {typeof line.stock === 'number' ? `  •  Stock ${qtyLabel(line, line.stock)}` : ''}
-            {alreadyInCart > 0 ? `  •  In cart ${qtyLabel(line, alreadyInCart)}` : ''}
+            {size ? `  •  ${money(line.price * size)} / case of ${size}` : ''}
+            {typeof line.stock === 'number' ? `  •  Stock ${packLabel(line, line.stock)}` : ''}
+            {alreadyInCart > 0 ? `  •  In cart ${packLabel(line, alreadyInCart)}` : ''}
           </Text>
 
+          {size ? (
+            <View style={styles.caseRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.label}>Cases ({size} pcs)</Text>
+                <TextInput style={styles.qtyInput} keyboardType="number-pad" value={cases}
+                  onChangeText={setCases} placeholder="0" placeholderTextColor={Colors.textDisabled} selectTextOnFocus autoFocus />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.label}>Pieces</Text>
+                <TextInput style={styles.qtyInput} keyboardType="number-pad" value={pieces}
+                  onChangeText={setPieces} placeholder="0" placeholderTextColor={Colors.textDisabled} selectTextOnFocus />
+              </View>
+            </View>
+          ) : (
+          <>
           <Text style={styles.label}>{weighted ? `Weight (${unit})` : 'Quantity'}</Text>
           <TextInput
             style={styles.qtyInput}
@@ -84,6 +110,11 @@ export default function LineEditor({ line, isNew, alreadyInCart = 0, onSave, onC
                 </TouchableOpacity>
               ))}
             </View>
+          )}
+          </>
+          )}
+          {size > 0 && number > 0 && (
+            <Text style={styles.sub}>= {number} pcs</Text>
           )}
 
           <Text style={styles.label}>
@@ -122,6 +153,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.md, paddingVertical: 12, fontSize: FontSizes.xxl,
     fontWeight: '800', color: Colors.textPrimary, backgroundColor: Colors.secondary,
   },
+  caseRow: { flexDirection: 'row', gap: Spacing.md },
   quickRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginTop: Spacing.sm },
   quick: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.full, paddingHorizontal: Spacing.md, paddingVertical: 8 },
   quickText: { fontSize: FontSizes.sm, fontWeight: '700', color: Colors.accent },

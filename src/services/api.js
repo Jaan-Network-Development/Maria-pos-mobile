@@ -10,6 +10,7 @@ import {
 import {
   lineNet, localDateKey, parseDateKey, money, setCurrency, round2, round3, qtyLabel,
   itemUnits, isLowStock, isOutOfStock, isExpired, expiryInfo,
+  addDays, daysLate, DEFAULT_PAYMENT_DAYS,
 } from '../utils/format';
 import { paymentsOf, creditPortion, buildPayment } from '../utils/payments';
 import { deleteProductImage, installBundledImage } from '../utils/productImages';
@@ -66,6 +67,12 @@ const cleanProduct = (p) => {
   if (discountType === 'fixed' && discountValue > num(p.price)) {
     throw new Error('Fixed discount cannot exceed the selling price.');
   }
+  const wholesale = Math.max(0, num(p.wholesale_price));
+  if (wholesale > 0 && discountType === 'fixed' && discountValue > wholesale) {
+    throw new Error('Fixed discount cannot exceed the wholesale price.');
+  }
+  const caseSize = weighted || p.case_size === '' || p.case_size == null ? 0 : Number(p.case_size);
+  if (!Number.isInteger(caseSize) || caseSize < 0) throw new Error('Pieces per case must be a whole number.');
   const stock = Math.max(0, qtyNum(p.stock));
   if (!weighted && !Number.isInteger(stock)) {
     throw new Error('Stock must be a whole number for products sold by piece.');
@@ -75,6 +82,8 @@ const cleanProduct = (p) => {
     sell_by: weighted ? 'weight' : 'unit',
     unit: weighted ? p.unit || 'kg' : 'pcs',
     price: num(p.price),
+    wholesale_price: wholesale, // 0 = no wholesale price, retail price is used
+    case_size: caseSize >= 2 ? caseSize : 0, // pieces per case; 0 = not sold in cases
     cost: num(p.cost),
     stock,
     low_stock_threshold: threshold(p.low_stock_threshold),
@@ -335,14 +344,55 @@ export const productsApi = {
 };
 
 // ── Customers API ──
+// ── Customers (shops) ──
+const text = (v) => (v || '').trim();
+
+// Validates and normalises the editable fields of a customer
+const cleanCustomer = (data) => {
+  const name = text(data.name);
+  if (!name) throw new Error('Shop / customer name is required.');
+  const creditLimit = data.credit_limit === '' || data.credit_limit === undefined ? 10000 : num(data.credit_limit);
+  if (creditLimit < 0) throw new Error('Credit limit cannot be negative.');
+  const days = data.payment_days === '' || data.payment_days === undefined
+    ? DEFAULT_PAYMENT_DAYS
+    : parseInt(data.payment_days, 10);
+  if (!(days >= 0) || days > 365) throw new Error('Payment days must be between 0 and 365.');
+  return {
+    name,
+    contact_name: text(data.contact_name),
+    phone: text(data.phone),
+    address: text(data.address),
+    area: text(data.area),
+    notes: text(data.notes),
+    price_type: data.price_type === 'wholesale' ? 'wholesale' : 'retail',
+    payment_days: days,
+    credit_limit: creditLimit,
+  };
+};
+
+// Pays an amount towards a customer's oldest unpaid credit bills first (changes bills in place)
+const applyToOldestBills = (bills, customerId, amount) => {
+  let left = amount;
+  bills
+    .filter((b) => b.customer_id === customerId && b.remaining_amount > 0)
+    .sort((a, b) => new Date(a.date) - new Date(b.date))
+    .forEach((bill) => {
+      if (left <= 0) return;
+      const applyNow = Math.min(bill.remaining_amount, left);
+      bill.paid_amount = round2(bill.paid_amount + applyNow);
+      bill.remaining_amount = round2(bill.remaining_amount - applyNow);
+      bill.status = bill.remaining_amount <= 0.01 ? 'paid' : 'partial';
+      left = round2(left - applyNow);
+    });
+};
+
 export const customersApi = {
   list: async (search = '') => {
     let list = await getStored(KEYS.customers);
     if (search && search.trim()) {
       const q = search.trim().toLowerCase();
-      list = list.filter(
-        (c) => (c.name || '').toLowerCase().includes(q) || (c.phone && c.phone.includes(q))
-      );
+      list = list.filter((c) => [c.name, c.contact_name, c.area, c.phone]
+        .some((f) => (f || '').toLowerCase().includes(q)));
     }
     return list;
   },
@@ -355,9 +405,9 @@ export const customersApi = {
   create: async (data) => {
     const list = await getStored(KEYS.customers);
     const newCust = {
-      ...data,
+      ...cleanCustomer(data),
       id: uid('cust'),
-      credit_limit: data.credit_limit === '' ? 10000 : num(data.credit_limit),
+      created_at: new Date().toISOString(),
       credit_balance: 0,
       total_spent: 0,
     };
@@ -370,14 +420,8 @@ export const customersApi = {
     const list = await getStored(KEYS.customers);
     const idx = list.findIndex((c) => c.id === id);
     if (idx === -1) return null;
-    list[idx] = {
-      ...list[idx],
-      name: data.name ?? list[idx].name,
-      phone: data.phone ?? list[idx].phone,
-      address: data.address ?? list[idx].address,
-      notes: data.notes ?? list[idx].notes,
-      credit_limit: data.credit_limit === undefined ? list[idx].credit_limit : num(data.credit_limit),
-    };
+    // Only the editable fields change; balances and totals are kept
+    list[idx] = { ...list[idx], ...cleanCustomer({ ...list[idx], ...data }) };
     await saveStored(KEYS.customers, list);
     return list[idx];
   },
@@ -394,6 +438,21 @@ export const customersApi = {
   },
 
   allCreditBills: async () => getStored(KEYS.creditBills),
+
+  // { [customerId]: { amount, count, days } } for customers with bills past their due date
+  overdueSummary: async (now = new Date()) => {
+    const [customers, bills] = await Promise.all([getStored(KEYS.customers), getStored(KEYS.creditBills)]);
+    const byId = {};
+    bills.forEach((b) => {
+      const late = daysLate(b, customers.find((c) => c.id === b.customer_id), now);
+      if (!late) return;
+      const s = byId[b.customer_id] || (byId[b.customer_id] = { amount: 0, count: 0, days: 0 });
+      s.amount = round2(s.amount + b.remaining_amount);
+      s.count += 1;
+      s.days = Math.max(s.days, late);
+    });
+    return byId;
+  },
   allRepayments: async () => getStored(KEYS.repayments),
 
   getCreditBills: async (customerId) => {
@@ -419,19 +478,7 @@ export const customersApi = {
 
     customers[custIdx].credit_balance = Math.max(0, round2(balance - payAmount));
 
-    // Apply towards the oldest unpaid credit bills first
-    let remainingToApply = payAmount;
-    const ordered = bills
-      .filter((b) => b.customer_id === customerId && b.remaining_amount > 0)
-      .sort((a, b) => new Date(a.date) - new Date(b.date));
-    for (const bill of ordered) {
-      if (remainingToApply <= 0) break;
-      const applyNow = Math.min(bill.remaining_amount, remainingToApply);
-      bill.paid_amount = round2(bill.paid_amount + applyNow);
-      bill.remaining_amount = round2(bill.remaining_amount - applyNow);
-      bill.status = bill.remaining_amount <= 0.01 ? 'paid' : 'partial';
-      remainingToApply -= applyNow;
-    }
+    applyToOldestBills(bills, customerId, payAmount);
 
     const repaymentId = uid('pay');
     repayments.unshift({
@@ -525,6 +572,10 @@ export const salesApi = {
           sale_id: saleId,
           receipt_no: receiptNo,
           date: saleRecord.created_at,
+          payment_days: customers[cIdx].payment_days ?? DEFAULT_PAYMENT_DAYS,
+          due_date: localDateKey(addDays(
+            saleRecord.created_at, customers[cIdx].payment_days ?? DEFAULT_PAYMENT_DAYS
+          )),
           total_amount: credit,
           paid_amount: 0,
           remaining_amount: credit,
@@ -576,7 +627,10 @@ export const salesApi = {
   },
 
   // items: [{ id, qty }] to return. Omit to return everything still outstanding.
-  refund: async (saleId, { reason = 'Customer Return', items } = {}) => {
+  // restock: false writes the goods off (damaged / expired) instead of putting them back in stock.
+  // settle: 'balance' takes what is not owed on this bill off the customer's other unpaid bills
+  // (recorded as a 'Return' repayment); 'cash' hands it back.
+  refund: async (saleId, { reason = 'Customer Return', items, restock = true, settle = 'cash' } = {}) => {
     const sales = await getStored(KEYS.sales);
     const sale = sales.find((s) => s.id === saleId || s.receipt_no === saleId);
     if (!sale) throw new Error('Sale not found');
@@ -613,18 +667,23 @@ export const salesApi = {
     sale.status = allBack ? 'refunded' : 'partially_refunded';
     sale.refund_reason = reason;
     sale.refunded_at = new Date().toISOString();
-    sale.refunds = [...(sale.refunds || []), { at: sale.refunded_at, reason, amount, items: returned }];
+    sale.refunds = [...(sale.refunds || []), {
+      at: sale.refunded_at, reason, amount, items: returned, restocked: restock,
+    }];
 
-    const products = await getStored(KEYS.products);
-    returned.forEach((r) => {
-      const prod = products.find((p) => p.id === r.id);
-      if (prod) prod.stock = round3(prod.stock + r.qty);
-    });
-
-    const entries = [[KEYS.sales, sales], [KEYS.products, products]];
+    const entries = [[KEYS.sales, sales]];
+    if (restock) {
+      const products = await getStored(KEYS.products);
+      returned.forEach((r) => {
+        const prod = products.find((p) => p.id === r.id);
+        if (prod) prod.stock = round3(prod.stock + r.qty);
+      });
+      entries.push([KEYS.products, products]);
+    }
 
     // A return first cancels any unpaid credit from this sale; the rest is handed back
     let creditCancelled = 0;
+    let balanceApplied = 0;
     if (sale.customer_id) {
       const customers = await getStored(KEYS.customers);
       const bills = await getStored(KEYS.creditBills);
@@ -639,13 +698,38 @@ export const salesApi = {
       if (cust) {
         cust.credit_balance = Math.max(0, round2((cust.credit_balance || 0) - creditCancelled));
         cust.total_spent = Math.max(0, round2((cust.total_spent || 0) - amount));
+
+        // The rest of the return value pays off the customer's other bills instead of cash
+        const rest = round2(amount - creditCancelled);
+        if (settle === 'balance' && rest > 0 && cust.credit_balance > 0.009) {
+          balanceApplied = round2(Math.min(rest, cust.credit_balance));
+          cust.credit_balance = Math.max(0, round2(cust.credit_balance - balanceApplied));
+          applyToOldestBills(bills, cust.id, balanceApplied);
+          const repayments = await getStored(KEYS.repayments);
+          repayments.unshift({
+            id: uid('pay'),
+            customer_id: cust.id,
+            customer_name: cust.name,
+            amount: balanceApplied,
+            method: 'Return',
+            reference: sale.receipt_no,
+            notes: reason,
+            at: sale.refunded_at,
+          });
+          entries.push([KEYS.repayments, repayments]);
+        }
       }
       entries.push([KEYS.customers, customers], [KEYS.creditBills, bills]);
     }
-    sale.refunds[sale.refunds.length - 1].credit_cancelled = creditCancelled;
+    Object.assign(sale.refunds[sale.refunds.length - 1], {
+      credit_cancelled: creditCancelled, balance_applied: balanceApplied,
+    });
 
     await multiSave(entries);
-    return { success: true, sale, amount, creditCancelled, handBack: round2(amount - creditCancelled) };
+    return {
+      success: true, sale, amount, creditCancelled, balanceApplied, restocked: restock,
+      handBack: round2(amount - creditCancelled - balanceApplied),
+    };
   },
 };
 

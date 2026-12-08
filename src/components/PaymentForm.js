@@ -34,20 +34,25 @@ function Details({ row, onChange }) {
 }
 
 // Single or split payment for a bill. onConfirm(rows, customer)
-export default function PaymentForm({ total, processing, onCancel, onConfirm }) {
+// The customer belongs to the cart (it sets the prices), so changing it here re-prices the bill.
+export default function PaymentForm({ total, customer, onCustomerChange, processing, onCancel, onConfirm }) {
   const nextKey = useRef(1);
   const newRow = (method, amount = '') => ({
     key: nextKey.current++, method, amount, reference: '', bank: '', cheque_date: '',
   });
   const [split, setSplit] = useState(false);
   const [rows, setRows] = useState(() => [newRow('Cash')]);
-  const [customer, setCustomer] = useState(null);
   const [picking, setPicking] = useState(false);
 
   if (picking) {
     return (
       <CustomersPanel
-        onSelect={(c) => { setCustomer(c); setPicking(false); }}
+        onSelect={(c) => {
+          setPicking(false);
+          const repriced = (c?.price_type === 'wholesale') !== (customer?.price_type === 'wholesale');
+          onCustomerChange(c);
+          if (repriced) Alert.alert('Prices Updated', `${c.name} buys at ${c.price_type || 'retail'} prices, so the total was updated.`);
+        }}
         onClose={() => setPicking(false)}
       />
     );
@@ -137,7 +142,7 @@ export default function PaymentForm({ total, processing, onCancel, onConfirm }) 
           </View>
         ))}
 
-        {usesCredit && (
+        {(usesCredit || customer) && (
           <TouchableOpacity style={styles.customer} onPress={() => setPicking(true)}>
             <Icon name="person-outline" size={22} color={Colors.accent} />
             <View style={{ flex: 1 }}>

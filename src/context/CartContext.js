@@ -1,13 +1,22 @@
 import React, { createContext, useContext, useState } from 'react';
-import { lineNet, round2, round3, itemUnits, isWeighted } from '../utils/format';
+import { lineNet, round2, round3, itemUnits, isWeighted, priceFor } from '../utils/format';
 
 const CartContext = createContext(null);
 
 const NO_DISCOUNT = { type: 'percent', value: 0 };
 
+// A fixed line discount can never be more than the (possibly lower, wholesale) unit price
+const capDiscount = (line) => (
+  line.discount_type === 'fixed' && line.discount_value > line.price
+    ? { ...line, discount_value: line.price }
+    : line
+);
+
 export function CartProvider({ children }) {
   const [items, setItems] = useState([]);
   const [discount, setDiscount] = useState(NO_DISCOUNT); // whole-bill discount
+  const [customer, setCustomerState] = useState(null); // null = walk-in
+  const priceType = customer?.price_type === 'wholesale' ? 'wholesale' : 'retail';
 
   // Returns false when the stock limit would be passed (nothing was added)
   const addItem = (product, qty = 1) => {
@@ -20,12 +29,12 @@ export function CartProvider({ children }) {
         return prev.map((i) => (i.id === product.id ? { ...i, qty: round3(i.qty + qty) } : i));
       }
       // The product's own discount applies automatically and can be changed on the line
-      return [...prev, {
-        ...product,
+      return [...prev, capDiscount({
+        ...priceFor(product, priceType),
         qty: round3(qty),
         discount_type: product.discount_type || 'percent',
         discount_value: product.discount_value || 0,
-      }];
+      })];
     });
     return true;
   };
@@ -53,9 +62,18 @@ export function CartProvider({ children }) {
     }));
   };
 
+  // Choosing a customer re-prices every line for their price type (null = walk-in, retail)
+  const setCustomer = (next) => {
+    const type = next?.price_type === 'wholesale' ? 'wholesale' : 'retail';
+    setCustomerState(next || null);
+    setItems((prev) => prev.map((i) => capDiscount(priceFor(i, type))));
+  };
+
   // Replace the whole cart at once (used when resuming a parked bill)
-  const loadItems = (next, nextDiscount) => {
-    setItems(next);
+  const loadItems = (next, nextDiscount, nextCustomer = null) => {
+    const type = nextCustomer?.price_type === 'wholesale' ? 'wholesale' : 'retail';
+    setCustomerState(nextCustomer);
+    setItems(next.map((i) => capDiscount(priceFor(i, type))));
     // Bills parked by an older version stored the bill discount as a plain percentage
     setDiscount(
       typeof nextDiscount === 'number'
@@ -67,6 +85,7 @@ export function CartProvider({ children }) {
   const clearCart = () => {
     setItems([]);
     setDiscount(NO_DISCOUNT);
+    setCustomerState(null);
   };
 
   const subtotal = round2(items.reduce((sum, i) => sum + lineNet(i), 0));
@@ -83,6 +102,7 @@ export function CartProvider({ children }) {
       value={{
         items,
         discount, setDiscount,
+        customer, setCustomer, priceType,
         addItem, removeItem, updateQty, updateLineDiscount, loadItems, clearCart,
         subtotal, discountAmount, total, itemCount,
       }}
