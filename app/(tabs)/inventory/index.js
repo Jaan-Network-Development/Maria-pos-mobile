@@ -7,7 +7,7 @@ import {
 import { productsApi } from '../../../src/services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import {
-  money, getCurrency, WEIGHT_UNITS, isWeighted, unitOf, qtyLabel, priceLabel, discountLabel,
+  money, getCurrency, WEIGHT_UNITS, hasWholesale, priceFor, packLabel, isWeighted, unitOf, priceLabel, discountLabel,
   isLowStock, isOutOfStock, expiryInfo,
 } from '../../../src/utils/format';
 import { pickProductImage, deleteProductImage } from '../../../src/utils/productImages';
@@ -32,7 +32,7 @@ function Badge({ label, color }) {
 }
 
 function StockBadge({ item }) {
-  const stock = qtyLabel(item, item.stock);
+  const stock = packLabel(item, item.stock, true);
   if (isOutOfStock(item)) return <Badge color={Colors.danger} label="Out of Stock" />;
   if (isLowStock(item)) return <Badge color={Colors.warning} label={`Low: ${stock}`} />;
   return <Badge color={Colors.success} label={`${stock} in stock`} />;
@@ -68,6 +68,9 @@ function ProductRow({ item, onEdit, onDelete, onAdjust, isGrid }) {
       </View>
       <View style={styles.rowRight}>
         <Text style={styles.rowPrice}>{priceLabel(item)}</Text>
+        {hasWholesale(item) && (
+          <Text style={styles.rowWholesale}>W: {priceLabel(priceFor(item, 'wholesale'))}</Text>
+        )}
         <StockBadge item={item} />
       </View>
     </View>
@@ -103,7 +106,7 @@ function StockAdjustModal({ product, onClose, onDone }) {
       <View style={styles.overlay}>
         <View style={styles.adjustCard}>
           <Text style={styles.adjustTitle}>Adjust Stock</Text>
-          <Text style={styles.adjustSub}>{product.name} • now {qtyLabel(product, product.stock)}</Text>
+          <Text style={styles.adjustSub}>{product.name} • now {packLabel(product, product.stock)}</Text>
 
           <View style={styles.modeRow}>
             {[['add', 'Add stock'], ['remove', 'Remove']].map(([k, label]) => (
@@ -175,6 +178,8 @@ function ProductForm({ product, categories, onSave, onClose }) {
     name: product?.name || '',
     sku: product?.sku || '',
     price: String(product?.price ?? ''),
+    wholesale_price: product?.wholesale_price ? String(product.wholesale_price) : '',
+    case_size: product?.case_size ? String(product.case_size) : '',
     cost: String(product?.cost || ''),
     stock: String(product?.stock ?? '0'),
     low_stock_threshold: String(product?.low_stock_threshold ?? '5'),
@@ -360,6 +365,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
           )}
         </View>
         {field(`Selling Price (${getCurrency()})${per} *`, 'price', { keyboardType: 'decimal-pad', placeholder: '0.00' })}
+        {field(`Wholesale Price (${getCurrency()})${per}`, 'wholesale_price', { keyboardType: 'decimal-pad', placeholder: 'Leave empty to use selling price' })}
         {field(`Cost Price (${getCurrency()})${per}`, 'cost', { keyboardType: 'decimal-pad', placeholder: '0.00' })}
         <View style={styles.formGroup}>
           <Text style={styles.formLabel}>
@@ -371,7 +377,8 @@ function ProductForm({ product, categories, onSave, onClose }) {
             onChange={({ type, value }) => setForm((p) => ({ ...p, discount_type: type, discount_value: value }))}
           />
         </View>
-        {field(`Stock${weighted ? ` (${form.unit})` : ' Qty'}`, 'stock', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '0' })}
+        {!weighted && field('Pieces per Case', 'case_size', { keyboardType: 'number-pad', placeholder: 'e.g. 24 (leave empty if not sold in cases)' })}
+        {field(`Stock${weighted ? ` (${form.unit})` : ' Qty (pieces)'}`, 'stock', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '0' })}
         {field(`Low Stock Alert Threshold${weighted ? ` (${form.unit})` : ''}`, 'low_stock_threshold', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '5' })}
         {field('Expiry Date (YYYY-MM-DD, optional)', 'expiry_date', {
           keyboardType: 'number-pad',
@@ -668,6 +675,7 @@ const styles = StyleSheet.create({
   },
   imageBtnText: { color: Colors.accent, fontWeight: '700', fontSize: FontSizes.sm },
   rowPrice: { fontSize: FontSizes.md, fontWeight: '800', color: Colors.accent, marginBottom: 4 },
+  rowWholesale: { fontSize: FontSizes.xs, fontWeight: '700', color: Colors.textSecondary, marginTop: -2, marginBottom: 4 },
   rowActions: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm },
   editBtn: { padding: 6, borderRadius: Radius.sm, backgroundColor: Colors.surfaceMuted },
   deleteBtn: { padding: 6, borderRadius: Radius.sm, backgroundColor: Colors.dangerLight },

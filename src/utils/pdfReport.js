@@ -6,7 +6,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { productsApi, salesApi, customersApi, reportsApi, settingsApi, rangeBounds } from '../services/api';
 import {
   money, escapeHtml, qtyLabel, priceLabel, discountLabel, lineNet, lineGross, localDateKey,
-  expiryInfo, isLowStock, isOutOfStock, round3,
+  expiryInfo, isLowStock, isOutOfStock, round3, dueDateKey, daysLate, round2,
 } from './format';
 import { paymentsOf, paymentLabel, creditPortion } from './payments';
 import { productImageDataUri } from './productImages';
@@ -63,7 +63,7 @@ async function salesSection(range, from, to) {
     const refunds = (s.refunds || []).map((r) =>
       `<div class="warn">Return ${e(when(r.at))}: ${e(money(r.amount))} — ${e(r.reason)} (${e(
         r.items.map((i) => `${i.name} × ${qtyLabel(i)}`).join(', ')
-      )})</div>`
+      )})${r.restocked === false ? ' — written off, not restocked' : ''}</div>`
     ).join('');
     return `<div class="sale">
       <h3>${e(s.receipt_no)} · ${e(when(s.created_at))} · ${e(s.status.replace(/_/g, ' '))}</h3>
@@ -233,6 +233,98 @@ export async function createReportPdf(type, period) {
   });
   const name = `MariaPOS-${type}-report-${localDateKey(new Date())}.pdf`;
   const target = new File(Paths.cache, name);
+  if (target.exists) target.delete();
+  await new File(uri).move(target);
+  return target;
+}
+
+// ── Customer statement ──
+// One A4 page per customer: unpaid bills with due dates, recent payments, and the balance.
+export async function buildStatementHtml(customerId, now = new Date()) {
+  const [store, customer, bills, repayments] = await Promise.all([
+    settingsApi.get(),
+    customersApi.get(customerId),
+    customersApi.getCreditBills(customerId),
+    customersApi.allRepayments(),
+  ]);
+  if (!customer) throw new Error('Customer not found');
+  const day = (iso) => localDateKey(new Date(iso));
+  const unpaid = bills
+    .filter((b) => (b.remaining_amount || 0) > 0.01)
+    .sort((a, b) => new Date(a.date) - new Date(b.date));
+  const overdue = round2(unpaid.reduce((s, b) => s + (daysLate(b, customer, now) ? b.remaining_amount : 0), 0));
+  const since = new Date(now.getTime() - 90 * 86400000);
+  const paid = repayments
+    .filter((r) => r.customer_id === customerId && new Date(r.at) >= since)
+    .sort((a, b) => new Date(b.at) - new Date(a.at));
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" />
+    <style>
+      @page { size: A4; margin: 12mm; }
+      body { font-family: Helvetica, Arial, sans-serif; font-size: 11px; color: #141414; margin: 0; }
+      header { border-bottom: 3px solid #9b0e17; padding-bottom: 6px; margin-bottom: 10px; }
+      header b { font-size: 18px; color: #9b0e17; }
+      h1 { font-size: 16px; margin: 0 0 6px; }
+      h2 { font-size: 13px; margin: 16px 0 6px; color: #9b0e17; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { border: 1px solid #ddd; padding: 4px 6px; text-align: left; }
+      th { background: #f1f1f1; }
+      .r { text-align: right; }
+      .to { display: flex; justify-content: space-between; gap: 12px; }
+      .stats { display: flex; gap: 8px; margin: 10px 0; }
+      .stats div { border: 1px solid #ddd; border-radius: 4px; padding: 6px 10px; }
+      .stats span { display: block; color: #555; }
+      .stats b { font-size: 15px; }
+      .warn { color: #b91c1c; }
+      .empty, small { color: #555; }
+    </style></head><body>
+    <header><b>${e(store.store_name)}</b>
+      <div>${e([store.address, store.phone].filter(Boolean).join(' · '))}</div></header>
+    <div class="to">
+      <div><h1>Statement of Account</h1>
+        <div><b>${e(customer.name)}</b></div>
+        ${customer.contact_name ? `<div>${e(customer.contact_name)}</div>` : ''}
+        ${customer.address ? `<div>${e(customer.address)}</div>` : ''}
+        ${customer.phone ? `<div>${e(customer.phone)}</div>` : ''}
+      </div>
+      <div class="r"><div>Date: ${e(localDateKey(now))}</div>
+        <div>Payment terms: ${e(customer.payment_days ?? 30)} days</div></div>
+    </div>
+    ${stats([
+      ['Balance due', money(customer.credit_balance || 0)],
+      ['Overdue', money(overdue)],
+      ['Unpaid bills', unpaid.length],
+    ])}
+    <h2>Unpaid Bills</h2>
+    ${table(['Bill No', 'Date', 'Due date', '>Amount', '>Paid', '>Balance', 'Status'], unpaid.map((b) => {
+      const late = daysLate(b, customer, now);
+      return [e(b.receipt_no), e(day(b.date)), e(dueDateKey(b, customer)), e(money(b.total_amount)),
+        e(money(b.paid_amount || 0)), `<b>${e(money(b.remaining_amount))}</b>`,
+        late ? `<span class="warn">${late} day${late === 1 ? '' : 's'} overdue</span>` : 'Not due yet'];
+    }), 'No unpaid bills. Thank you!')}
+    <h2>Payments Received (last 90 days)</h2>
+    ${table(['Date', 'Method', 'Reference', '>Amount'], paid.map((r) => [
+      e(day(r.at)), e(r.method), e(r.reference || '—'), e(money(r.amount)),
+    ]), 'No payments in the last 90 days.')}
+    <p><small>Please pay the overdue amount as soon as possible. ${e(store.footer || '')}</small></p>
+  </body></html>`;
+}
+
+export async function createStatementPdf(customerId) {
+  const html = await buildStatementHtml(customerId);
+  if (Platform.OS === 'web') {
+    await Print.printAsync({ html });
+    return null;
+  }
+  const { uri } = await Print.printToFileAsync({
+    html,
+    width: 595, // A4 portrait in points
+    height: 842,
+    margins: { top: 34, bottom: 34, left: 34, right: 34 },
+  });
+  const customer = await customersApi.get(customerId);
+  const safe = (customer?.name || 'customer').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const target = new File(Paths.cache, `Statement-${safe || 'customer'}-${localDateKey(new Date())}.pdf`);
   if (target.exists) target.delete();
   await new File(uri).move(target);
   return target;

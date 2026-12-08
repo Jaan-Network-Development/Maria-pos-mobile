@@ -5,7 +5,8 @@ import {
 } from 'react-native';
 import { customersApi } from '../services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../theme/colors';
-import { money, getCurrency } from '../utils/format';
+import { money, getCurrency, PRICE_TYPES, dueDateKey, daysLate, round2 } from '../utils/format';
+import { createStatementPdf, sharePdf } from '../utils/pdfReport';
 import { REPAYMENT_METHODS } from '../utils/payments';
 import Icon from './Icon';
 
@@ -28,9 +29,29 @@ function Button({ title, onPress, disabled }) {
   );
 }
 
-function CustomerDetail({ customer, onChanged }) {
+function Chips({ options, value, onChange }) {
+  return (
+    <View style={styles.chips}>
+      {options.map((o) => (
+        <TouchableOpacity key={o.key} style={[styles.chip, value === o.key && styles.chipActive]} onPress={() => onChange(o.key)}>
+          <Text style={[styles.chipText, value === o.key && styles.chipTextActive]}>{o.label}</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+}
+
+const isWholesale = (c) => c?.price_type === 'wholesale';
+const lateText = (days) => `${days} day${days === 1 ? '' : 's'} late`;
+
+const LIST_FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'owes', label: 'Owes money' },
+  { key: 'overdue', label: 'Overdue' },
+];
+
+function CustomerDetail({ customer, onChanged, onEdit }) {
   const [bills, setBills] = useState([]);
-  const [limit, setLimit] = useState(String(customer.credit_limit || 0));
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('Cash');
   const [reference, setReference] = useState('');
@@ -64,22 +85,49 @@ function CustomerDetail({ customer, onChanged }) {
     Alert.alert('Repayment Recorded', `Outstanding balance: ${money(res.updated_balance)}`);
   });
 
-  const saveLimit = () => run(async () => {
-    const value = parseFloat(limit);
-    if (!(value >= 0)) throw new Error('Enter a valid credit limit.');
-    await customersApi.update(customer.id, { credit_limit: value });
-    await onChanged();
-    Alert.alert('Saved', 'Credit limit updated.');
+  const shareStatement = () => run(async () => {
+    const file = await createStatementPdf(customer.id);
+    if (file) await sharePdf(file); // web opens the print dialog instead
   });
 
   const owed = customer.credit_balance || 0;
+  const overdue = round2(bills.reduce((s, b) => s + (daysLate(b, customer) ? b.remaining_amount : 0), 0));
+  // Unpaid bills first (oldest due first), then paid ones newest first
+  const sortedBills = [...bills].sort((a, b) => {
+    const ua = a.remaining_amount > 0.01;
+    const ub = b.remaining_amount > 0.01;
+    if (ua !== ub) return ua ? -1 : 1;
+    return ua ? dueDateKey(a, customer).localeCompare(dueDateKey(b, customer)) : new Date(b.date) - new Date(a.date);
+  });
 
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Text style={styles.name}>{customer.name}</Text>
-      {!!customer.phone && <Text style={styles.sub}>{customer.phone}</Text>}
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.sm }}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.name}>{customer.name}</Text>
+          {!!customer.contact_name && <Text style={styles.sub}>{customer.contact_name}</Text>}
+          {!!customer.phone && <Text style={styles.sub}>{customer.phone}</Text>}
+          {!!customer.address && <Text style={styles.sub}>{customer.address}</Text>}
+        </View>
+        <TouchableOpacity style={styles.editBtn} onPress={onEdit}>
+          <Icon name="create-outline" size={16} color={Colors.accent} />
+          <Text style={styles.editBtnText}>Edit</Text>
+        </TouchableOpacity>
+      </View>
+      <View style={[styles.chips, { marginTop: Spacing.sm }]}>
+        <Text style={[styles.tag, isWholesale(customer) && styles.tagWholesale]}>
+          {isWholesale(customer) ? 'Wholesale' : 'Retail'}
+        </Text>
+        {!!customer.area && <Text style={styles.tag}>{customer.area}</Text>}
+        <Text style={styles.tag}>Pays in {customer.payment_days ?? 30} days</Text>
+      </View>
       <Text style={styles.balance}>Owes {money(owed)}</Text>
+      {overdue > 0 && <Text style={styles.overdue}>Overdue {money(overdue)}</Text>}
       <Text style={styles.sub}>Available credit {money(available(customer))}</Text>
+      <TouchableOpacity style={[styles.statementBtn, busy && { opacity: 0.5 }]} onPress={shareStatement} disabled={busy}>
+        <Icon name="share-social-outline" size={18} color={Colors.accent} />
+        <Text style={styles.editBtnText}>Share Statement (PDF)</Text>
+      </TouchableOpacity>
 
       {owed > 0.009 && (
         <View style={styles.box}>
@@ -101,38 +149,54 @@ function CustomerDetail({ customer, onChanged }) {
         </View>
       )}
 
-      <View style={styles.box}>
-        <Field label={`Credit Limit (${getCurrency()})`} value={limit} onChangeText={setLimit} keyboardType="decimal-pad" />
-        <Button title="Update Limit" onPress={saveLimit} disabled={busy} />
-      </View>
-
       <Text style={styles.heading}>Credit Bills</Text>
       {bills.length === 0 && <Text style={styles.sub}>No credit bills yet.</Text>}
-      {bills.map((b) => (
-        <View key={b.id} style={styles.billRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.billNo}>{b.receipt_no}</Text>
-            <Text style={styles.sub}>{new Date(b.date).toLocaleDateString()} • {money(b.total_amount)}</Text>
+      {sortedBills.map((b) => {
+        const paid = b.remaining_amount <= 0.01;
+        const late = daysLate(b, customer);
+        return (
+          <View key={b.id} style={styles.billRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.billNo}>{b.receipt_no}</Text>
+              <Text style={styles.sub}>{new Date(b.date).toLocaleDateString()} • {money(b.total_amount)}</Text>
+              {!paid && (
+                <Text style={[styles.sub, late > 0 && styles.lateText]}>
+                  Due {dueDateKey(b, customer)}{late > 0 ? ` • ${lateText(late)}` : ''}
+                </Text>
+              )}
+            </View>
+            <Text style={[styles.billDue, paid && { color: Colors.success }]}>
+              {paid ? 'Paid' : money(b.remaining_amount)}
+            </Text>
           </View>
-          <Text style={[styles.billDue, b.remaining_amount <= 0.01 && { color: Colors.success }]}>
-            {b.remaining_amount <= 0.01 ? 'Paid' : `Due ${money(b.remaining_amount)}`}
-          </Text>
-        </View>
-      ))}
+        );
+      })}
     </ScrollView>
   );
 }
 
-function NewCustomer({ initialName, onCreated }) {
-  const [form, setForm] = useState({ name: initialName, phone: '', credit_limit: '10000' });
+// Add a new customer (no customer given) or edit an existing one
+function CustomerForm({ customer, initialName = '', onSaved }) {
+  const [form, setForm] = useState({
+    name: customer?.name ?? initialName,
+    contact_name: customer?.contact_name || '',
+    phone: customer?.phone || '',
+    address: customer?.address || '',
+    area: customer?.area || '',
+    price_type: customer?.price_type || 'retail',
+    payment_days: String(customer?.payment_days ?? 30),
+    credit_limit: String(customer?.credit_limit ?? 10000),
+  });
   const set = (key) => (v) => setForm((p) => ({ ...p, [key]: v }));
   const [busy, setBusy] = useState(false);
 
-  const create = async () => {
-    if (!form.name.trim()) { Alert.alert('Customer', 'Name is required.'); return; }
+  const save = async () => {
     setBusy(true);
     try {
-      onCreated(await customersApi.create({ ...form, name: form.name.trim(), phone: form.phone.trim() }));
+      // The data layer validates and trims every field
+      onSaved(customer
+        ? await customersApi.update(customer.id, form)
+        : await customersApi.create(form));
     } catch (e) {
       Alert.alert('Could Not Save', e.message);
       setBusy(false);
@@ -141,10 +205,18 @@ function NewCustomer({ initialName, onCreated }) {
 
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Field label="Name *" value={form.name} onChangeText={set('name')} autoFocus />
+      <Field label="Shop / Customer Name *" value={form.name} onChangeText={set('name')} autoFocus={!customer} />
+      <Field label="Owner / Contact Person" value={form.contact_name} onChangeText={set('contact_name')} />
       <Field label="Phone" value={form.phone} onChangeText={set('phone')} keyboardType="phone-pad" />
-      <Field label={`Credit Limit (${getCurrency()})`} value={form.credit_limit} onChangeText={set('credit_limit')} keyboardType="decimal-pad" />
-      <Button title="Save Customer" onPress={create} disabled={busy} />
+      <Field label="Address" value={form.address} onChangeText={set('address')} multiline />
+      <Field label="Area / Route" value={form.area} onChangeText={set('area')} placeholder="e.g. Kandy Town" />
+      <Text style={styles.label}>Price Type</Text>
+      <Chips options={PRICE_TYPES} value={form.price_type} onChange={set('price_type')} />
+      <Field label="Payment Days (credit bills due after)" value={form.payment_days}
+        onChangeText={set('payment_days')} keyboardType="number-pad" placeholder="30" />
+      <Field label={`Credit Limit (${getCurrency()})`} value={form.credit_limit}
+        onChangeText={set('credit_limit')} keyboardType="decimal-pad" />
+      <Button title={customer ? 'Save Changes' : 'Save Customer'} onPress={save} disabled={busy} />
     </ScrollView>
   );
 }
@@ -155,10 +227,15 @@ export default function CustomersPanel({ onSelect, onClose }) {
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [filter, setFilter] = useState('all');
+  const [overdueById, setOverdueById] = useState({});
 
   const load = useCallback(async () => {
     try {
-      setCustomers(await customersApi.list(search));
+      const [list, overdue] = await Promise.all([customersApi.list(search), customersApi.overdueSummary()]);
+      setCustomers(list);
+      setOverdueById(overdue);
     } catch (e) {
       Alert.alert('Error', e.message);
     }
@@ -168,9 +245,15 @@ export default function CustomersPanel({ onSelect, onClose }) {
   const selected = customers.find((c) => c.id === selectedId);
   const inSubView = adding || !!selected;
   const back = () => {
-    if (inSubView) { setAdding(false); setSelectedId(null); } else onClose();
+    if (editing) setEditing(false);
+    else if (inSubView) { setAdding(false); setSelectedId(null); } else onClose();
   };
   const owedTotal = customers.reduce((s, c) => s + (c.credit_balance || 0), 0);
+  const overdueTotal = customers.reduce((s, c) => s + (overdueById[c.id]?.amount || 0), 0);
+  // Overdue: most days late first, so the rep knows who to visit
+  const shown = filter === 'overdue'
+    ? customers.filter((c) => overdueById[c.id]).sort((a, b) => overdueById[b.id].days - overdueById[a.id].days)
+    : filter === 'owes' ? customers.filter((c) => (c.credit_balance || 0) > 0.009) : customers;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -179,7 +262,7 @@ export default function CustomersPanel({ onSelect, onClose }) {
           <Icon name={inSubView ? 'arrow-back' : 'close'} size={26} color={Colors.accent} />
         </TouchableOpacity>
         <Text style={styles.title}>
-          {adding ? 'New Customer' : selected ? 'Customer' : onSelect ? 'Select Customer' : 'Customers & Credit'}
+          {adding ? 'New Customer' : editing ? 'Edit Customer' : selected ? 'Customer' : onSelect ? 'Select Customer' : 'Customers & Credit'}
         </Text>
         <TouchableOpacity onPress={() => { setSelectedId(null); setAdding(true); }} disabled={inSubView}>
           <Icon name="person-add-outline" size={24} color={inSubView ? 'transparent' : Colors.accent} />
@@ -187,9 +270,9 @@ export default function CustomersPanel({ onSelect, onClose }) {
       </View>
 
       {adding ? (
-        <NewCustomer
+        <CustomerForm
           initialName={search}
-          onCreated={async (c) => {
+          onSaved={async (c) => {
             if (onSelect) { onSelect(c); return; }
             setSearch('');
             setAdding(false);
@@ -197,22 +280,50 @@ export default function CustomersPanel({ onSelect, onClose }) {
           }}
         />
       ) : selected ? (
-        <CustomerDetail customer={selected} onChanged={load} />
+        editing ? (
+          <CustomerForm
+            customer={selected}
+            onSaved={async () => { setEditing(false); await load(); }}
+          />
+        ) : (
+          <CustomerDetail customer={selected} onChanged={load} onEdit={() => setEditing(true)} />
+        )
       ) : (
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <TextInput style={[styles.input, { marginBottom: Spacing.sm }]} value={search} onChangeText={setSearch}
-            placeholder="Search name or phone..." placeholderTextColor={Colors.textDisabled} />
-          {!onSelect && !search && <Text style={styles.sub}>Total outstanding: {money(owedTotal)}</Text>}
-          {customers.length === 0 && (
+            placeholder="Search shop, owner, area or phone..." placeholderTextColor={Colors.textDisabled} />
+          {!onSelect && (
+            <>
+              <Chips options={LIST_FILTERS} value={filter} onChange={setFilter} />
+              {!search && (
+                <Text style={styles.sub}>
+                  Total outstanding: {money(owedTotal)}
+                  {overdueTotal > 0 ? <Text style={styles.lateText}>  •  Overdue: {money(overdueTotal)}</Text> : null}
+                </Text>
+              )}
+            </>
+          )}
+          {shown.length === 0 && (
             <Text style={[styles.sub, { textAlign: 'center', marginTop: Spacing.xl }]}>
-              No customers found. Tap the add-person icon to create one.
+              {filter === 'overdue' && customers.length ? 'No overdue customers.'
+                : filter === 'owes' && customers.length ? 'Nobody owes money.'
+                  : 'No customers found. Tap the add-person icon to create one.'}
             </Text>
           )}
-          {customers.map((c) => (
+          {shown.map((c) => (
             <TouchableOpacity key={c.id} style={styles.billRow} onPress={() => (onSelect ? onSelect(c) : setSelectedId(c.id))}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.billNo}>{c.name}</Text>
-                <Text style={styles.sub}>{c.phone || 'No phone'} • Available {money(available(c))}</Text>
+                <Text style={styles.sub}>
+                  {[isWholesale(c) && 'Wholesale', c.area, c.phone].filter(Boolean).join(' • ') || 'No phone'}
+                </Text>
+                {overdueById[c.id] ? (
+                  <Text style={[styles.sub, styles.lateText]}>
+                    Overdue {money(overdueById[c.id].amount)} • {lateText(overdueById[c.id].days)}
+                  </Text>
+                ) : (
+                  <Text style={styles.sub}>Available {money(available(c))}</Text>
+                )}
               </View>
               <Text style={[styles.billDue, !c.credit_balance && { color: Colors.success }]}>
                 {money(c.credit_balance || 0)}
@@ -254,5 +365,21 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.md, borderBottomWidth: 1, borderBottomColor: Colors.border,
   },
   billNo: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary },
+  editBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: Colors.accent,
+    borderRadius: Radius.md, paddingHorizontal: Spacing.md, paddingVertical: 6,
+  },
+  editBtnText: { color: Colors.accent, fontWeight: '700', fontSize: FontSizes.sm },
+  tag: {
+    fontSize: FontSizes.xs, fontWeight: '700', color: Colors.textSecondary, backgroundColor: Colors.secondary,
+    borderRadius: Radius.full, paddingHorizontal: Spacing.sm, paddingVertical: 3, overflow: 'hidden',
+  },
+  overdue: { fontSize: FontSizes.lg, fontWeight: '800', color: Colors.danger, marginTop: 2 },
+  lateText: { color: Colors.danger, fontWeight: '700' },
+  statementBtn: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: Spacing.md,
+    borderWidth: 1.5, borderColor: Colors.accent, borderRadius: Radius.md, paddingVertical: 11,
+  },
+  tagWholesale: { color: Colors.accent, backgroundColor: Colors.accentLight },
   billDue: { fontSize: FontSizes.md, fontWeight: '800', color: Colors.danger },
 });

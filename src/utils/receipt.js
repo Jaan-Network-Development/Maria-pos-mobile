@@ -1,5 +1,5 @@
 // Receipt text layout. Plain lines of fixed width: 48 columns on 80mm paper, 32 on 58mm.
-import { getCurrency, lineDiscount, lineNet, qtyLabel, isWeighted, unitOf } from './format';
+import { getCurrency, lineDiscount, lineNet, qtyLabel, isWeighted, unitOf, caseSize, packLabel } from './format';
 import { paymentsOf, creditPortion, paymentLabel } from './payments';
 
 const POWERED_BY = 'Powered By MariaPos - mariapos.com';
@@ -100,6 +100,8 @@ export function buildReceipt(sale, store = {}, { paperMm, reprint = false } = {}
         ? `  Discount ${amount(value)} per ${isWeighted(i) ? unitOf(i) : 'item'}`
         : `  Discount ${value}%`);
     }
+    // Delivery staff count cases, so show the breakdown when at least one full case was sold
+    if (caseSize(i) && i.qty >= caseSize(i)) out.push(`  = ${packLabel(i)}`);
   }
 
   const total = parseFloat(sale.total) || 0;
