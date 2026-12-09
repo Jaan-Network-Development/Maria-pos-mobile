@@ -8,7 +8,7 @@ import { useFocusEffect } from 'expo-router';
 import { reportsApi, settingsApi } from '../../../src/services/api';
 import { printerService } from '../../../src/services/printerService';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
-import { localDateKey, money, getCurrency, qtyLabel, expiryInfo } from '../../../src/utils/format';
+import { localDateKey, money, getCurrency, qtyLabel, expiryInfo, isDistributor } from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
 import AppHeader from '../../../src/components/AppHeader';
@@ -317,6 +317,36 @@ export default function ReportsScreen() {
                 detail={(p) => expiryInfo(p).label} />
             </View>
           </View>
+
+          {/* Areas (distributors) */}
+          {isDistributor() && (data?.area_sales || []).length > 0 && (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}><Icon name="map-outline" size={16} color={Colors.textPrimary} /> Sales by Area</Text>
+              {data.area_sales.map((a) => (
+                <View key={a.area} style={styles.topRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.topProductName}>{a.area}</Text>
+                    <Text style={styles.topProductSub}>{a.bills} bill{a.bills === 1 ? '' : 's'}</Text>
+                  </View>
+                  <Text style={styles.topProductRevenue}>{rs(a.revenue)}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+          {isDistributor() && (data?.area_credit || []).length > 0 && (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}><Icon name="time-outline" size={16} color={Colors.textPrimary} /> Credit Owed by Area</Text>
+              {data.area_credit.map((a) => (
+                <View key={a.area} style={styles.topRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.topProductName}>{a.area}</Text>
+                    <Text style={styles.topProductSub}>{a.customers} customer{a.customers === 1 ? '' : 's'} owe money (today's balances)</Text>
+                  </View>
+                  <Text style={styles.topProductRevenue}>{rs(a.owed)}</Text>
+                </View>
+              ))}
+            </View>
+          )}
 
           {/* Top Products */}
           {(data?.top_products || []).length > 0 && (

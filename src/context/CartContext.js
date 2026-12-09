@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useState } from 'react';
-import { lineNet, round2, round3, itemUnits, isWeighted, priceFor } from '../utils/format';
+import React, { createContext, useContext, useRef, useState } from 'react';
+import { lineNet, round2, round3, itemUnits, isWeighted, priceFor, priceTypeOf } from '../utils/format';
 
 const CartContext = createContext(null);
 
@@ -16,7 +16,9 @@ export function CartProvider({ children }) {
   const [items, setItems] = useState([]);
   const [discount, setDiscount] = useState(NO_DISCOUNT); // whole-bill discount
   const [customer, setCustomerState] = useState(null); // null = walk-in
-  const priceType = customer?.price_type === 'wholesale' ? 'wholesale' : 'retail';
+  const priceType = priceTypeOf(customer);
+  const customerRef = useRef(null);
+  customerRef.current = customer;
 
   // Returns false when the stock limit would be passed (nothing was added)
   const addItem = (product, qty = 1) => {
@@ -64,14 +66,20 @@ export function CartProvider({ children }) {
 
   // Choosing a customer re-prices every line for their price type (null = walk-in, retail)
   const setCustomer = (next) => {
-    const type = next?.price_type === 'wholesale' ? 'wholesale' : 'retail';
+    const type = priceTypeOf(next);
     setCustomerState(next || null);
+    setItems((prev) => prev.map((i) => capDiscount(priceFor(i, type))));
+  };
+
+  // Prices every line again for the current business mode (it can be changed in Settings)
+  const repriceCart = () => {
+    const type = priceTypeOf(customerRef.current);
     setItems((prev) => prev.map((i) => capDiscount(priceFor(i, type))));
   };
 
   // Replace the whole cart at once (used when resuming a parked bill)
   const loadItems = (next, nextDiscount, nextCustomer = null) => {
-    const type = nextCustomer?.price_type === 'wholesale' ? 'wholesale' : 'retail';
+    const type = priceTypeOf(nextCustomer);
     setCustomerState(nextCustomer);
     setItems(next.map((i) => capDiscount(priceFor(i, type))));
     // Bills parked by an older version stored the bill discount as a plain percentage
@@ -103,7 +111,7 @@ export function CartProvider({ children }) {
         items,
         discount, setDiscount,
         customer, setCustomer, priceType,
-        addItem, removeItem, updateQty, updateLineDiscount, loadItems, clearCart,
+        addItem, removeItem, updateQty, updateLineDiscount, loadItems, clearCart, repriceCart,
         subtotal, discountAmount, total, itemCount,
       }}
     >

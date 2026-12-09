@@ -8,7 +8,7 @@ import {
   DEMO_PRODUCT_IMAGES,
 } from './dummyData';
 import {
-  lineNet, localDateKey, parseDateKey, money, setCurrency, round2, round3, qtyLabel,
+  lineNet, setBusinessMode, localDateKey, parseDateKey, money, setCurrency, round2, round3, qtyLabel,
   itemUnits, isLowStock, isOutOfStock, isExpired, expiryInfo,
   addDays, daysLate, DEFAULT_PAYMENT_DAYS,
 } from '../utils/format';
@@ -104,18 +104,34 @@ export const DEFAULT_SETTINGS = {
   auto_print: true,
   currency: 'Rs.',
   orientation: 'auto', // 'auto' | 'portrait' | 'landscape'
+  business_mode: 'retail', // 'retail' | 'distributor'
+  areas: [], // area / route names the owner manages (distributor mode)
+};
+
+// Area names: trimmed, no blanks, no duplicates (ignoring case)
+export const cleanAreas = (list) => {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : [])
+    .map((a) => String(a || '').trim())
+    .filter((a) => a && !seen.has(a.toLowerCase()) && seen.add(a.toLowerCase()));
 };
 
 export const settingsApi = {
   get: async () => {
     const settings = { ...DEFAULT_SETTINGS, ...(await getStored(KEYS.settings, {})) };
+    settings.business_mode = settings.business_mode === 'distributor' ? 'distributor' : 'retail';
+    settings.areas = cleanAreas(settings.areas);
     setCurrency(settings.currency); // keep amount formatting in sync everywhere
+    setBusinessMode(settings.business_mode);
     return settings;
   },
   save: async (patch) => {
     const next = { ...(await settingsApi.get()), ...patch };
+    next.business_mode = next.business_mode === 'distributor' ? 'distributor' : 'retail';
+    next.areas = cleanAreas(next.areas);
     await saveStored(KEYS.settings, next);
     setCurrency(next.currency);
+    setBusinessMode(next.business_mode);
     return next;
   },
 };
@@ -762,11 +778,30 @@ export function rangeBounds(range, from, to) {
   return { start: f, end: new Date(t.getTime() + DAY) };
 }
 
+export const NO_AREA = 'No area';
+
+// Outstanding credit per area (current balances, not period-based), biggest first
+const creditByArea = (customers) => {
+  const byArea = {};
+  customers.forEach((c) => {
+    const owed = c.credit_balance || 0;
+    if (owed <= 0.009) return;
+    const name = (c.area || '').trim() || NO_AREA;
+    const row = byArea[name] || (byArea[name] = { area: name, owed: 0, customers: 0 });
+    row.owed += owed;
+    row.customers += 1;
+  });
+  return Object.values(byArea).map((a) => ({ ...a, owed: round2(a.owed) })).sort((a, b) => b.owed - a.owed);
+};
+
 export const reportsApi = {
   summary: async (range = 'Today', from = '', to = '') => {
     const { start, end } = rangeBounds(range, from, to);
     const sales = await getStored(KEYS.sales);
     const products = await getStored(KEYS.products);
+    const customers = await getStored(KEYS.customers);
+    const areaById = Object.fromEntries(customers.map((c) => [c.id, (c.area || '').trim()]));
+    const areaSales = {};
 
     const costById = Object.fromEntries(products.map((p) => [p.id, p.cost || 0]));
     const inRange = (iso) => {
@@ -790,6 +825,10 @@ export const reportsApi = {
       const net = Math.max(0, (s.total || 0) - (s.refunded_amount || 0));
       if (s.status !== 'refunded') transactions += 1;
       revenue += net;
+      const areaName = (s.customer_id && areaById[s.customer_id]) || NO_AREA;
+      const areaRow = areaSales[areaName] || (areaSales[areaName] = { area: areaName, revenue: 0, bills: 0 });
+      areaRow.revenue += net;
+      if (s.status !== 'refunded') areaRow.bills += 1;
       const share = s.total > 0 ? net / s.total : 0; // refunds reduce each method evenly
       for (const p of paymentsOf(s)) {
         payments[p.method] = (payments[p.method] || 0) + p.amount * share;
@@ -832,6 +871,10 @@ export const reportsApi = {
         .sort((a, b) => b.revenue - a.revenue)
         .slice(0, 10)
         .map((p) => ({ ...p, revenue: round2(p.revenue) })),
+      area_sales: Object.values(areaSales)
+        .map((a) => ({ ...a, revenue: round2(a.revenue) }))
+        .sort((a, b) => b.revenue - a.revenue),
+      area_credit: creditByArea(customers),
       series: { labels, data: series.map(round2), unit: hourly ? 'hour' : 'day' },
       low_stock_items: products.filter(isLowStock),
       out_of_stock_items: products.filter(isOutOfStock),

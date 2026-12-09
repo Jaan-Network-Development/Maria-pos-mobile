@@ -4,7 +4,7 @@ import {
   Alert, KeyboardAvoidingView, Platform, Switch,
 } from 'react-native';
 import { Colors, FontSizes, Spacing, Radius } from '../theme/colors';
-import { money, getCurrency, round2 } from '../utils/format';
+import { money, getCurrency, round2, priceTypeOf, isDistributor } from '../utils/format';
 import { PAYMENT_METHODS, buildPayment } from '../utils/payments';
 import CustomersPanel from './CustomersPanel';
 import Icon from './Icon';
@@ -49,9 +49,9 @@ export default function PaymentForm({ total, customer, onCustomerChange, process
       <CustomersPanel
         onSelect={(c) => {
           setPicking(false);
-          const repriced = (c?.price_type === 'wholesale') !== (customer?.price_type === 'wholesale');
+          const repriced = priceTypeOf(c) !== priceTypeOf(customer);
           onCustomerChange(c);
-          if (repriced) Alert.alert('Prices Updated', `${c.name} buys at ${c.price_type || 'retail'} prices, so the total was updated.`);
+          if (repriced) Alert.alert('Prices Updated', `${c.name} buys at ${priceTypeOf(c)} prices, so the total was updated.`);
         }}
         onClose={() => setPicking(false)}
       />
@@ -149,7 +149,7 @@ export default function PaymentForm({ total, customer, onCustomerChange, process
               <Text style={styles.customerName}>{customer ? customer.name : 'Select customer *'}</Text>
               {customer && (
                 <Text style={styles.customerSub}>
-                  Owes {money(customer.credit_balance)} • Limit {money(customer.credit_limit)}
+                  Owes {money(customer.credit_balance)}{isDistributor() ? ` • Limit ${money(customer.credit_limit)}` : ''}
                 </Text>
               )}
             </View>

@@ -4,6 +4,21 @@
 // Currency symbol/code shown next to every amount. Set from Settings and loaded at startup.
 let currency = 'Rs.';
 export const getCurrency = () => currency;
+
+// ── Business mode ──
+// 'retail' = a shop selling to walk-in customers. 'distributor' also turns on cases, wholesale
+// prices, credit limits and payment terms, and area tracking. Kept here (like the currency) so every
+// screen reads the same value; settingsApi keeps it in sync with the saved setting.
+export const BUSINESS_MODES = [
+  { key: 'retail', label: 'Retail shop', sub: 'Sell by piece or weight to walk-in customers' },
+  { key: 'distributor', label: 'Distributor', sub: 'Cases, wholesale prices, credit limits and areas' },
+];
+let businessMode = 'retail';
+export const setBusinessMode = (m) => { businessMode = m === 'distributor' ? 'distributor' : 'retail'; };
+export const getBusinessMode = () => businessMode;
+export const isDistributor = () => businessMode === 'distributor';
+// Wholesale prices apply only in distributor mode
+export const priceTypeOf = (customer) => (isDistributor() && customer?.price_type === 'wholesale' ? 'wholesale' : 'retail');
 export const setCurrency = (c) => { currency = (c || '').trim() || 'Rs.'; };
 
 export const money = (n, decimals = 2) => `${currency} ${(parseFloat(n) || 0).toFixed(decimals)}`;
@@ -26,7 +41,7 @@ export const qtyLabel = (item, qty = item.qty) => {
 // Products sold by piece can also come in cases (case_size pieces each). Stock, prices and
 // quantities stay in pieces; cases only change how a quantity is entered and shown.
 export const caseSize = (item) => {
-  if (isWeighted(item)) return 0;
+  if (isWeighted(item) || !isDistributor()) return 0; // cases are a distributor feature
   const n = parseInt(item?.case_size, 10);
   return n >= 2 ? n : 0;
 };
@@ -51,7 +66,7 @@ export const PRICE_TYPES = [
   { key: 'wholesale', label: 'Wholesale' },
 ];
 export const retailPrice = (item) => Number(item?.retail_price ?? item?.price) || 0;
-export const hasWholesale = (item) => (Number(item?.wholesale_price) || 0) > 0;
+export const hasWholesale = (item) => isDistributor() && (Number(item?.wholesale_price) || 0) > 0;
 // The product (or cart line) priced for 'retail' or 'wholesale'
 export const priceFor = (item, priceType = 'retail') => {
   const wholesale = priceType === 'wholesale' && hasWholesale(item);

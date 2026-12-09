@@ -10,6 +10,7 @@ import { authStyles as styles } from '../src/theme/authStyles';
 import { Colors } from '../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
 import Icon from '../src/components/Icon';
+import { BUSINESS_MODES } from '../src/utils/format';
 
 export default function SetupScreen() {
   const { completeSetup } = useAuth();
@@ -18,6 +19,7 @@ export default function SetupScreen() {
   const [pin, setPin] = useState('');
   const [pin2, setPin2] = useState('');
   const [dataMode, setDataMode] = useState('empty'); // 'empty' | 'demo'
+  const [businessMode, setBusinessMode] = useState('retail'); // 'retail' | 'distributor'
   const [existingData, setExistingData] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -36,7 +38,7 @@ export default function SetupScreen() {
         if (dataMode === 'demo') await dataApi.loadDemo();
         else await dataApi.startEmpty();
       }
-      await settingsApi.save({ store_name: storeName.trim() });
+      await settingsApi.save({ store_name: storeName.trim(), business_mode: businessMode });
       await completeSetup({ name: ownerName, pin });
     } catch (e) {
       Alert.alert('Setup Failed', e.message);
@@ -98,6 +100,28 @@ export default function SetupScreen() {
 
           <Text style={styles.label}>Confirm PIN *</Text>
           {pinInput(pin2, setPin2)}
+
+          <Text style={styles.label}>Business Type</Text>
+          {BUSINESS_MODES.map((m) => {
+            const active = businessMode === m.key;
+            return (
+              <TouchableOpacity
+                key={m.key}
+                activeOpacity={0.8}
+                onPress={() => setBusinessMode(m.key)}
+                style={[styles.choice, active && styles.choiceActive]}
+              >
+                <Icon name={m.key === 'retail' ? 'storefront-outline' : 'cube-outline'} size={22}
+                  color={active ? Colors.accent : Colors.textSecondary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.choiceTitle}>{m.label}</Text>
+                  <Text style={styles.choiceSub}>{m.sub}</Text>
+                </View>
+                <Icon name={active ? 'checkmark-circle' : 'ellipse-outline'} size={20}
+                  color={active ? Colors.accent : Colors.textDisabled} />
+              </TouchableOpacity>
+            );
+          })}
 
           {existingData ? (
             <Text style={[styles.cardSub, { marginTop: 12, marginBottom: 0 }]}>

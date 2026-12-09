@@ -6,7 +6,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { productsApi, salesApi, customersApi, reportsApi, settingsApi, rangeBounds } from '../services/api';
 import {
   money, escapeHtml, qtyLabel, priceLabel, discountLabel, lineNet, lineGross, localDateKey,
-  expiryInfo, isLowStock, isOutOfStock, round3, dueDateKey, daysLate, round2,
+  expiryInfo, isLowStock, isOutOfStock, round3, dueDateKey, daysLate, round2, isDistributor,
 } from './format';
 import { paymentsOf, paymentLabel, creditPortion } from './payments';
 import { productImageDataUri } from './productImages';
@@ -98,11 +98,18 @@ async function salesSection(range, from, to) {
     <h2>Top Products</h2>
     ${table(['#', 'Product', '>Quantity', '>Revenue'], summary.top_products.map((p, i) =>
       [String(i + 1), e(p.name), e(qtyLabel(p, p.qty_sold)), e(money(p.revenue))]))}
+    ${isDistributor() ? `<h2>Sales by Area</h2>
+    ${table(['Area', '>Bills', '>Revenue'], summary.area_sales.map((a) => [e(a.area), e(String(a.bills)), e(money(a.revenue))]))}
+    <h2>Credit Owed by Area (current balances)</h2>
+    ${table(['Area', '>Customers owing', '>Owed'], summary.area_credit.map((a) => [e(a.area), e(String(a.customers)), e(money(a.owed))]), 'Nobody owes money.')}` : ''}
     <h2>All Bills (${sales.length})</h2>
     ${saleBlocks || '<p class="empty">No sales in this period.</p>'}
     <h2>Customer Credit (current balances)</h2>
-    ${table(['Customer', 'Phone', '>Credit limit', '>Owes', '>Total spent'], customers.map((c) =>
-      [e(c.name), e(c.phone || '—'), e(money(c.credit_limit)), e(money(c.credit_balance)), e(money(c.total_spent))]))}
+    ${isDistributor()
+    ? table(['Customer', 'Area', 'Phone', '>Credit limit', '>Owes', '>Total spent'], customers.map((c) =>
+      [e(c.name), e(c.area || '—'), e(c.phone || '—'), e(money(c.credit_limit)), e(money(c.credit_balance)), e(money(c.total_spent))]))
+    : table(['Customer', 'Phone', '>Owes', '>Total spent'], customers.map((c) =>
+      [e(c.name), e(c.phone || '—'), e(money(c.credit_balance)), e(money(c.total_spent))]))}
     <h2>Unpaid Credit Bills</h2>
     ${table(['Receipt', 'Date', 'Customer', '>Amount', '>Paid', '>Due'],
       bills.filter((b) => b.remaining_amount > 0.01).map((b) => [
