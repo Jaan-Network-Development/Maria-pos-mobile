@@ -136,6 +136,13 @@ export function buildReceipt(sale, store = {}, { paperMm, reprint = false } = {}
   if (change > 0) out.push(row('Change:', amount(change, sumDigits)));
   if (owed > 0) out.push(row('Credit Due:', amount(owed, sumDigits)));
   if (refunded > 0) out.push(row('Refunded:', `-${amount(refunded, sumDigits)}`));
+  // Customers on credit see what they owe in total after this bill
+  if (sale.balance_after != null && (owed > 0 || sale.previous_balance > 0.009)) {
+    const balDigits = widest([sale.previous_balance, sale.balance_after]);
+    out.push(single);
+    out.push(row('Previous Balance:', amount(sale.previous_balance || 0, balDigits)));
+    out.push(row('Total Balance Due:', amount(sale.balance_after, balDigits)));
+  }
   out.push('');
   out.push(...center(store.footer || 'Thank you!'));
   out.push('');
@@ -143,5 +150,63 @@ export function buildReceipt(sale, store = {}, { paperMm, reprint = false } = {}
   out.push('');
   out.push(double);
 
+  return out;
+}
+
+// Receipt for a credit repayment: what was owed, what was paid, what is left, and the bills it paid
+export function buildPaymentReceipt(rep, store = {}, { paperMm, reprint = false } = {}) {
+  const W = (paperMm || 58) >= 80 ? 48 : 32;
+  const single = '-'.repeat(W);
+  const double = '='.repeat(W);
+  const center = (t) => wrap(t, W).map((x) => ' '.repeat(Math.floor((W - x.length) / 2)) + x);
+  const row = (l, r) => l + ' '.repeat(Math.max(1, W - l.length - r.length)) + r;
+  const cur = getCurrency();
+  const symbol = /[A-Za-z.]$/.test(cur) ? `${cur} ` : cur;
+  const digits = (n) => (parseFloat(n) || 0).toFixed(2);
+  const applied = rep.applied || [];
+  const w = Math.max(0, ...[rep.balance_before, rep.amount, rep.balance_after, ...applied.map((a) => a.amount)]
+    .map((v) => digits(v).length));
+  const amount = (n) => symbol + digits(n).padStart(w);
+  const details = paymentLabel({ method: rep.method, reference: rep.reference });
+
+  const out = [
+    double,
+    ...center(store.store_name || 'MariaPOS'),
+    ...(store.address ? center(store.address) : []),
+    ...(store.phone ? center(`Tel: ${store.phone}`) : []),
+    double,
+    '',
+    ...center('PAYMENT RECEIPT'),
+    ...(reprint ? center('*** REPRINT ***') : []),
+    ...center(`Receipt No: ${rep.receipt_no || '-'}`),
+    ...center(`Date: ${stamp(new Date(rep.at || Date.now()))}`),
+    ...center(`Customer: ${rep.customer_name || '-'}`),
+    ...(rep.cashier ? center(`Received by: ${rep.cashier}`) : []),
+    '',
+    single,
+  ];
+  if (rep.balance_before != null) out.push(row('Previous Balance:', amount(rep.balance_before)));
+  out.push(row('Amount Paid:', amount(rep.amount)));
+  out.push(...wrap(`Paid by: ${details}`, W));
+  out.push(double);
+  if (rep.balance_after != null) {
+    out.push(row(rep.balance_after > 0.009 ? 'BALANCE DUE:' : 'BALANCE:', amount(rep.balance_after)));
+    out.push(double);
+    if (rep.balance_after <= 0.009) out.push(...center('All credit is now paid. Thank you!'));
+  }
+  if (applied.length) {
+    out.push('');
+    out.push('Paid towards bills:');
+    for (const a of applied) {
+      out.push(row(`  ${a.receipt_no}`, amount(a.amount)));
+      out.push(`    ${a.remaining > 0.009 ? `${symbol}${digits(a.remaining)} still due` : 'Fully paid'}`);
+    }
+  }
+  out.push('');
+  out.push(...center(store.footer || 'Thank you!'));
+  out.push('');
+  out.push(...center(POWERED_BY));
+  out.push('');
+  out.push(double);
   return out;
 }

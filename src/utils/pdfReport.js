@@ -7,6 +7,7 @@ import { productsApi, salesApi, customersApi, reportsApi, settingsApi, rangeBoun
 import {
   money, escapeHtml, qtyLabel, priceLabel, discountLabel, lineNet, lineGross, localDateKey,
   expiryInfo, isLowStock, isOutOfStock, round3, dueDateKey, daysLate, round2, isDistributor,
+  getBusinessMode, isShopCustomer,
 } from './format';
 import { paymentsOf, paymentLabel, creditPortion } from './payments';
 import { productImageDataUri } from './productImages';
@@ -107,7 +108,9 @@ async function salesSection(range, from, to) {
     <h2>Customer Credit (current balances)</h2>
     ${isDistributor()
     ? table(['Customer', 'Area', 'Phone', '>Credit limit', '>Owes', '>Total spent'], customers.map((c) =>
-      [e(c.name), e(c.area || '—'), e(c.phone || '—'), e(money(c.credit_limit)), e(money(c.credit_balance)), e(money(c.total_spent))]))
+      // Only shops (distributor customers) have a credit limit
+      [e(c.name), e(c.area || '—'), e(c.phone || '—'), isShopCustomer(c) ? e(money(c.credit_limit)) : 'No limit',
+        e(money(c.credit_balance)), e(money(c.total_spent))]))
     : table(['Customer', 'Phone', '>Owes', '>Total spent'], customers.map((c) =>
       [e(c.name), e(c.phone || '—'), e(money(c.credit_balance)), e(money(c.total_spent))]))}
     <h2>Unpaid Credit Bills</h2>
@@ -185,12 +188,58 @@ async function inventorySection() {
   `;
 }
 
-// type: 'sales' | 'inventory' | 'full'
+// One row per customer of the current business type, then each customer's bills
+async function customersSection(range, from, to) {
+  const segment = getBusinessMode();
+  const shops = segment === 'distributor';
+  const { rows, walk_in: walkIn, totals } = await reportsApi.customers(range, from, to, segment);
+  const { start, end } = rangeBounds(range, from, to);
+  const last = new Date(end.getTime() - 1);
+  const day = (iso) => (iso ? localDateKey(new Date(iso)) : '—');
+
+  const heads = [shops ? 'Shop' : 'Customer', '>Bills', '>Sales', '>On credit', '>Received', '>Owes now',
+    ...(shops ? ['>Overdue'] : []), 'Last bill'];
+  const summary = rows.map((r) => [
+    `${e(r.name)}${r.area ? `<br><small>${e(r.area)}</small>` : ''}`, e(r.bills), e(money(r.sales)),
+    e(money(r.credit)), e(money(r.received)), `<b>${e(money(r.balance))}</b>`,
+    ...(shops ? [r.overdue > 0 ? `<span class="warn">${e(money(r.overdue))}</span>` : '—'] : []),
+    e(day(r.last_at)),
+  ]);
+  const details = rows.filter((r) => r.sales_list.length).map((r) => `
+    <h3>${e(r.name)} — ${e(r.bills)} bill${r.bills === 1 ? '' : 's'}, ${e(money(r.sales))}</h3>
+    ${table(['Bill No', 'Date', 'Paid by', '>Total', '>On credit', '>Returned'], r.sales_list.map((s) => [
+      e(s.receipt_no), e(when(s.at)), e(s.method), e(money(s.total)),
+      s.credit ? e(money(s.credit)) : '—', s.refunded ? e(money(s.refunded)) : '—',
+    ]))}`).join('');
+
+  return `
+    <h1>${shops ? 'Shop-wise' : 'Customer-wise'} Sales Report</h1>
+    <p class="period">${e(range === 'All Time' ? 'All time' : `${localDateKey(start)} to ${localDateKey(last)}`)}</p>
+    ${stats([
+      [shops ? 'Shops with activity' : 'Customers with activity', totals.customers],
+      ['Bills', totals.bills],
+      ['Sales', money(totals.sales)],
+      ['Given on credit', money(totals.credit)],
+      ['Payments received', money(totals.received)],
+      ['Owed now (all)', money(totals.balance)],
+      ...(shops ? [['Overdue', money(totals.overdue)]] : []),
+      ['Walk-in sales', `${money(walkIn.sales)} (${walkIn.bills} bills)`],
+    ])}
+    <h2>Summary</h2>
+    ${table(heads, summary, 'No customer sales or payments in this period.')}
+    ${details ? `<h2>Bills by ${shops ? 'Shop' : 'Customer'}</h2>${details}` : ''}
+  `;
+}
+
+// type: 'sales' | 'inventory' | 'full' | 'customers'
 export async function buildReportHtml(type, { range = 'All Time', from = '', to = '' } = {}) {
   const store = await settingsApi.get();
   const sections = [];
-  if (type !== 'inventory') sections.push(await salesSection(range, from, to));
-  if (type !== 'sales') sections.push(await inventorySection());
+  if (type === 'customers') sections.push(await customersSection(range, from, to));
+  else {
+    if (type !== 'inventory') sections.push(await salesSection(range, from, to));
+    if (type !== 'sales') sections.push(await inventorySection());
+  }
 
   return `<!DOCTYPE html><html><head><meta charset="utf-8" />
     <style>
@@ -255,11 +304,14 @@ export async function buildStatementHtml(customerId, now = new Date()) {
     customersApi.allRepayments(),
   ]);
   if (!customer) throw new Error('Customer not found');
+  const terms = isDistributor(); // due dates and payment terms are a distributor feature
   const day = (iso) => localDateKey(new Date(iso));
   const unpaid = bills
     .filter((b) => (b.remaining_amount || 0) > 0.01)
     .sort((a, b) => new Date(a.date) - new Date(b.date));
-  const overdue = round2(unpaid.reduce((s, b) => s + (daysLate(b, customer, now) ? b.remaining_amount : 0), 0));
+  const overdue = terms
+    ? round2(unpaid.reduce((s, b) => s + (daysLate(b, customer, now) ? b.remaining_amount : 0), 0))
+    : 0;
   const since = new Date(now.getTime() - 90 * 86400000);
   const paid = repayments
     .filter((r) => r.customer_id === customerId && new Date(r.at) >= since)
@@ -295,25 +347,30 @@ export async function buildStatementHtml(customerId, now = new Date()) {
         ${customer.phone ? `<div>${e(customer.phone)}</div>` : ''}
       </div>
       <div class="r"><div>Date: ${e(localDateKey(now))}</div>
-        <div>Payment terms: ${e(customer.payment_days ?? 30)} days</div></div>
+        ${terms ? `<div>Payment terms: ${e(customer.payment_days ?? 30)} days</div>` : ''}</div>
     </div>
     ${stats([
       ['Balance due', money(customer.credit_balance || 0)],
-      ['Overdue', money(overdue)],
+      ...(terms ? [['Overdue', money(overdue)]] : []),
       ['Unpaid bills', unpaid.length],
     ])}
     <h2>Unpaid Bills</h2>
-    ${table(['Bill No', 'Date', 'Due date', '>Amount', '>Paid', '>Balance', 'Status'], unpaid.map((b) => {
+    ${terms
+    ? table(['Bill No', 'Date', 'Due date', '>Amount', '>Paid', '>Balance', 'Status'], unpaid.map((b) => {
       const late = daysLate(b, customer, now);
       return [e(b.receipt_no), e(day(b.date)), e(dueDateKey(b, customer)), e(money(b.total_amount)),
         e(money(b.paid_amount || 0)), `<b>${e(money(b.remaining_amount))}</b>`,
         late ? `<span class="warn">${late} day${late === 1 ? '' : 's'} overdue</span>` : 'Not due yet'];
-    }), 'No unpaid bills. Thank you!')}
+    }), 'No unpaid bills. Thank you!')
+    : table(['Bill No', 'Date', '>Amount', '>Paid', '>Balance'], unpaid.map((b) => [
+      e(b.receipt_no), e(day(b.date)), e(money(b.total_amount)),
+      e(money(b.paid_amount || 0)), `<b>${e(money(b.remaining_amount))}</b>`,
+    ]), 'No unpaid bills. Thank you!')}
     <h2>Payments Received (last 90 days)</h2>
     ${table(['Date', 'Method', 'Reference', '>Amount'], paid.map((r) => [
       e(day(r.at)), e(r.method), e(r.reference || '—'), e(money(r.amount)),
     ]), 'No payments in the last 90 days.')}
-    <p><small>Please pay the overdue amount as soon as possible. ${e(store.footer || '')}</small></p>
+    <p><small>${overdue > 0 ? 'Please pay the overdue amount as soon as possible. ' : ''}${e(store.footer || '')}</small></p>
   </body></html>`;
 }
 

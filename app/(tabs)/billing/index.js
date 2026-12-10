@@ -12,13 +12,14 @@ import { printerService } from '../../../src/services/printerService';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
 import {
   lineNet, money, priceLabel, discountLabel, isWeighted, isLowStock, isOutOfStock,
-  expiryInfo, isExpired, round3, priceFor, caseSize, packLabel, priceTypeOf, getBusinessMode, isDistributor,
+  expiryInfo, isExpired, round3, priceFor, caseSize, packLabel, priceTypeOf, getBusinessMode,
 } from '../../../src/utils/format';
-import { paymentLabel } from '../../../src/utils/payments';
 import ProductImage from '../../../src/components/ProductImage';
 import LineEditor from '../../../src/components/LineEditor';
 import PaymentForm from '../../../src/components/PaymentForm';
+import SaleSuccessModal from '../../../src/components/SaleSuccessModal';
 import CustomersPanel from '../../../src/components/CustomersPanel';
+import { useBusinessMode } from '../../../src/utils/useBusinessMode';
 import DiscountInput from '../../../src/components/DiscountInput';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
@@ -128,6 +129,8 @@ export default function BillingScreen() {
     customer, setCustomer, repriceCart } = useCart();
   const priceType = priceTypeOf(customer); // wholesale prices apply only in distributor mode
   const [pickingCustomer, setPickingCustomer] = useState(false);
+  // Both modes can pick the customer in the cart. For distributors the shop also sets the prices.
+  const distributor = useBusinessMode() === 'distributor';
 
   const [products, setProducts] = useState([]);
   const [search, setSearch] = useState('');
@@ -137,6 +140,7 @@ export default function BillingScreen() {
   const [processing, setProcessing] = useState(false);
   const [cartVisible, setCartVisible] = useState(false);
   const [editor, setEditor] = useState(null); // { line, isNew } while entering weight / discount
+  const [saleDone, setSaleDone] = useState(null); // { sale, print, error } for the success popup
 
   // Parked bills
   const [parkedCarts, setParkedCarts] = useState([]);
@@ -144,6 +148,7 @@ export default function BillingScreen() {
 
   // Barcode scanner
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [creditOpen, setCreditOpen] = useState(false); // Credit screen: who owes, take payments
   const [scanHint, setScanHint] = useState('');
 
   // iOS cannot present a modal until the previous one has finished dismissing. Modal.onDismiss
@@ -353,7 +358,11 @@ export default function BillingScreen() {
     setPaymentModal(true);
   };
 
+  // A ref blocks a quick second tap at once (the processing state only disables the button after a re-render)
+  const checkingOutRef = useRef(false);
   const handleConfirmSale = async (paymentRows, customer) => {
+    if (checkingOutRef.current) return;
+    checkingOutRef.current = true;
     setProcessing(true);
     try {
       const receiptNo = `RCP-${Date.now().toString().slice(-6)}`;
@@ -386,40 +395,20 @@ export default function BillingScreen() {
 
       const { sale } = await salesApi.create(salePayload);
 
-      const finish = () => {
-        clearCart();
-        setPaymentModal(false);
-        fetchProducts(query);
-      };
-
-      const tryPrint = async () => {
-        try {
-          await printerService.printSale(sale);
-        } catch (printErr) {
-          Alert.alert('Print Failed', `The sale is saved. ${printErr.message}`);
-        }
-      };
-
+      // The sale is saved: empty the cart right away so it can never be checked out twice,
+      // then show the success popup once the payment sheet has closed
+      clearCart();
+      setPaymentModal(false);
+      fetchProducts(query);
       const { auto_print } = await settingsApi.get();
-      if (auto_print) await tryPrint();
-
-      Alert.alert(
-        'Sale Complete',
-        [
-          `Receipt: ${receiptNo}`,
-          ...sale.payments.map((p) => `${paymentLabel(p)}: ${money(p.amount)}`),
-          sale.change_given > 0 ? `Change: ${money(sale.change_given)}` : null,
-        ].filter(Boolean).join('\n'),
-        auto_print
-          ? [{ text: 'OK', onPress: finish }]
-          : [
-              { text: 'Print Receipt', onPress: async () => { await tryPrint(); finish(); } },
-              { text: 'Done', onPress: finish },
-            ]
-      );
+      afterModalsClose(() => {
+        setSaleDone({ sale, print: auto_print ? 'printing' : 'off' });
+        if (auto_print) printReceipt(sale);
+      });
     } catch (e) {
       Alert.alert('Sale Error', e.message);
     } finally {
+      checkingOutRef.current = false;
       setProcessing(false);
     }
   };
@@ -437,10 +426,10 @@ export default function BillingScreen() {
 
   const renderCustomerBar = () => (
     <View style={styles.customerSelectorBar}>
-      <Icon name="storefront-outline" size={20} color={Colors.accent} />
+      <Icon name={distributor ? 'storefront-outline' : 'person-outline'} size={20} color={Colors.accent} />
       <View style={{ flex: 1, marginLeft: Spacing.sm }}>
         <Text style={styles.customerSelectLabel}>
-          {isDistributor() ? `CUSTOMER • ${priceType === 'wholesale' ? 'WHOLESALE' : 'RETAIL'} PRICES` : 'CUSTOMER'}
+          {distributor ? `SHOP • ${priceType === 'wholesale' ? 'WHOLESALE' : 'RETAIL'} PRICES` : 'CUSTOMER'}
         </Text>
         <Text style={styles.customerSelectName} numberOfLines={1}>{customer ? customer.name : 'Walk-in'}</Text>
         {customer?.credit_balance > 0.009 && (
@@ -457,6 +446,18 @@ export default function BillingScreen() {
       </TouchableOpacity>
     </View>
   );
+
+  // Prints from the success popup and shows how it went there (no extra alerts)
+  const printReceipt = async (sale) => {
+    const update = (patch) => setSaleDone((d) => (d && d.sale.id === sale.id ? { ...d, ...patch } : d));
+    update({ print: 'printing', error: '' });
+    try {
+      const sent = await printerService.printSale(sale);
+      update({ print: sent ? 'printed' : 'cancelled' });
+    } catch (e) {
+      update({ print: 'failed', error: e.message });
+    }
+  };
 
   // Cart Panel
   const renderCartPanel = () => (pickingCustomer ? (
@@ -555,6 +556,10 @@ export default function BillingScreen() {
                 <Text style={styles.parkedBadgeText}>Parked ({parkedCarts.length})</Text>
               </TouchableOpacity>
             )}
+            <TouchableOpacity style={styles.scanHeaderBtn} onPress={() => setCreditOpen(true)}>
+              <Icon name="wallet-outline" size={16} color={Colors.textPrimary} />
+              <Text style={styles.scanHeaderText}>Credit</Text>
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.scanHeaderBtn}
               onPress={() => { setScanHint(''); setScannerOpen(true); }}
@@ -598,6 +603,7 @@ export default function BillingScreen() {
               keyExtractor={(item) => String(item.id)}
               numColumns={numColumns}
               key={`grid-${numColumns}`}
+              extraData={`${priceType}-${distributor}`} // re-draw prices and case labels when they change
               renderItem={({ item }) => (
                 <ProductCard item={item} priceType={priceType} onPress={handleAddProduct} maxWidth={`${100 / numColumns - 2}%`} />
               )}
@@ -613,6 +619,20 @@ export default function BillingScreen() {
         {/* Tablet / Landscape: side cart */}
         {showSideCart && renderCartPanel()}
       </View>
+
+      {/* Credit: customers who owe, record their payments and print the payment receipt */}
+      <Modal
+        visible={creditOpen}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setCreditOpen(false)}
+      >
+        <SafeAreaProvider>
+          <SafeAreaView style={{ flex: 1, backgroundColor: Colors.primary }}>
+            {creditOpen && <CustomersPanel creditMode onClose={() => setCreditOpen(false)} />}
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
 
       <BarcodeScannerModal
         visible={scannerOpen}
@@ -668,6 +688,12 @@ export default function BillingScreen() {
           </SafeAreaView>
         </SafeAreaProvider>
       </Modal>
+
+      <SaleSuccessModal
+        done={saleDone}
+        onPrint={() => saleDone && printReceipt(saleDone.sale)}
+        onClose={() => setSaleDone(null)}
+      />
 
       {/* Weight / discount entry (phones show it inside the cart modal) */}
       {(showSideCart || !cartVisible) && renderEditor()}

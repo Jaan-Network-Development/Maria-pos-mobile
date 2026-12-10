@@ -14,8 +14,19 @@ export const BUSINESS_MODES = [
   { key: 'distributor', label: 'Distributor', sub: 'Cases, wholesale prices, credit limits and areas' },
 ];
 let businessMode = 'retail';
-export const setBusinessMode = (m) => { businessMode = m === 'distributor' ? 'distributor' : 'retail'; };
+const businessModeListeners = new Set();
+export const setBusinessMode = (m) => {
+  const next = m === 'distributor' ? 'distributor' : 'retail';
+  if (next === businessMode) return;
+  businessMode = next;
+  businessModeListeners.forEach((fn) => fn(next));
+};
 export const getBusinessMode = () => businessMode;
+// Called with the new mode whenever it changes. Returns an unsubscribe function.
+export const onBusinessModeChange = (fn) => {
+  businessModeListeners.add(fn);
+  return () => businessModeListeners.delete(fn);
+};
 export const isDistributor = () => businessMode === 'distributor';
 // Wholesale prices apply only in distributor mode
 export const priceTypeOf = (customer) => (isDistributor() && customer?.price_type === 'wholesale' ? 'wholesale' : 'retail');
@@ -37,9 +48,17 @@ export const qtyLabel = (item, qty = item.qty) => {
   const unit = unitOf(item);
   return `${unit === 'g' ? round3(qty) : (Number(qty) || 0).toFixed(3)} ${unit}`;
 };
+// Each customer belongs to the retail list or the distributor (shops) list. Customers saved
+// before the lists were split count as shops when they have shop details.
+export const segmentOf = (c) => c?.segment
+  || (c?.price_type === 'wholesale' || c?.area || c?.contact_name ? 'distributor' : 'retail');
+// Credit limits and payment terms apply to distributor customers (shops) only
+export const isShopCustomer = (c) => segmentOf(c) === 'distributor';
+
 // ── Cases ──
 // Products sold by piece can also come in cases (case_size pieces each). Stock, prices and
 // quantities stay in pieces; cases only change how a quantity is entered and shown.
+// Cases are a distributor feature; a retail shop always sells by piece (or weight)
 export const caseSize = (item) => {
   if (isWeighted(item) || !isDistributor()) return 0; // cases are a distributor feature
   const n = parseInt(item?.case_size, 10);
@@ -69,7 +88,7 @@ export const retailPrice = (item) => Number(item?.retail_price ?? item?.price) |
 export const hasWholesale = (item) => isDistributor() && (Number(item?.wholesale_price) || 0) > 0;
 // The product (or cart line) priced for 'retail' or 'wholesale'
 export const priceFor = (item, priceType = 'retail') => {
-  const wholesale = priceType === 'wholesale' && hasWholesale(item);
+  const wholesale = isDistributor() && priceType === 'wholesale' && hasWholesale(item);
   return {
     ...item,
     retail_price: retailPrice(item),
