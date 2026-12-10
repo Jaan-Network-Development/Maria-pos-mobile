@@ -6,7 +6,10 @@ import {
   INITIAL_PRODUCTS,
   INITIAL_SALES,
 } from './dummyData';
-import { lineNet, localDateKey, parseDateKey, money, setCurrency } from '../utils/format';
+import {
+  lineNet, localDateKey, parseDateKey, money, setCurrency,
+  isUnlimited, isLowStock, isOutOfStock,
+} from '../utils/format';
 
 const KEYS = {
   products: '@mariapos_products_v1',
@@ -188,7 +191,8 @@ export const productsApi = {
       id: uid('prod'),
       price: num(data.price),
       cost: num(data.cost),
-      stock: Math.max(0, int(data.stock)),
+      unlimited_stock: !!data.unlimited_stock,
+      stock: data.unlimited_stock ? 0 : Math.max(0, int(data.stock)),
       low_stock_threshold: int(data.low_stock_threshold) || 5,
     };
     items.unshift(newProduct);
@@ -220,12 +224,14 @@ export const productsApi = {
     if (clash) throw new Error(`Barcode already used by "${clash.name}".`);
 
     const prev = items[idx];
+    const unlimited = !!(data.unlimited_stock ?? prev.unlimited_stock);
     items[idx] = {
       ...prev,
       ...data,
       price: num(data.price ?? prev.price),
       cost: num(data.cost ?? prev.cost),
-      stock: Math.max(0, int(data.stock ?? prev.stock)),
+      unlimited_stock: unlimited,
+      stock: unlimited ? 0 : Math.max(0, int(data.stock ?? prev.stock)),
       low_stock_threshold: int(data.low_stock_threshold ?? prev.low_stock_threshold) || 5,
     };
 
@@ -238,7 +244,7 @@ export const productsApi = {
         product_name: items[idx].name,
         delta: items[idx].stock - prev.stock,
         stock_after: items[idx].stock,
-        reason: 'Edited in product form',
+        reason: unlimited ? 'Changed to unlimited quantity' : 'Edited in product form',
         at: new Date().toISOString(),
       });
       entries.push([KEYS.stockLog, log]);
@@ -260,6 +266,7 @@ export const productsApi = {
     const items = await getStored(KEYS.products);
     const idx = items.findIndex((p) => p.id === id);
     if (idx === -1) throw new Error('Product not found.');
+    if (isUnlimited(items[idx])) throw new Error('This product has unlimited quantity; there is no stock to adjust.');
     const next = items[idx].stock + d;
     if (next < 0) throw new Error(`Only ${items[idx].stock} in stock; cannot remove ${-d}.`);
     items[idx].stock = next;
@@ -412,7 +419,7 @@ export const salesApi = {
     // Re-check stock against what is actually stored right now
     for (const cartItem of data.items) {
       const prod = products.find((p) => p.id === cartItem.id);
-      if (prod && prod.stock < (cartItem.qty || 1)) {
+      if (prod && !isUnlimited(prod) && prod.stock < (cartItem.qty || 1)) {
         throw new Error(
           prod.stock <= 0
             ? `"${prod.name}" is out of stock.`
@@ -434,10 +441,15 @@ export const salesApi = {
     const saleId = uid('sale');
     const receiptNo = data.receipt_no || data.receiptNo || `RCP-${Date.now().toString().slice(-6)}`;
 
-    // Snapshot cost on each line so profit stays correct if the product cost changes later
+    // Snapshot cost on each line so profit stays correct if the product cost changes later.
+    // stock_untracked marks lines that took nothing from stock, so a return adds nothing back.
     const items = data.items.map((i) => {
       const prod = products.find((p) => p.id === i.id);
-      return { ...i, cost: prod ? prod.cost || 0 : i.cost || 0 };
+      return {
+        ...i,
+        cost: prod ? prod.cost || 0 : i.cost || 0,
+        stock_untracked: isUnlimited(prod),
+      };
     });
 
     const saleRecord = {
@@ -452,7 +464,9 @@ export const salesApi = {
 
     items.forEach((cartItem) => {
       const prod = products.find((p) => p.id === cartItem.id);
-      if (prod) prod.stock = Math.max(0, prod.stock - (cartItem.qty || 1));
+      if (prod && !cartItem.stock_untracked) {
+        prod.stock = Math.max(0, prod.stock - (cartItem.qty || 1));
+      }
     });
 
     if (cIdx !== -1) {
@@ -556,7 +570,8 @@ export const salesApi = {
     const products = await getStored(KEYS.products);
     returned.forEach((r) => {
       const prod = products.find((p) => p.id === r.id);
-      if (prod) prod.stock += r.qty;
+      const line = sale.items.find((l) => l.id === r.id);
+      if (prod && !isUnlimited(prod) && !line.stock_untracked) prod.stock += r.qty;
     });
 
     const entries = [[KEYS.sales, sales], [KEYS.products, products]];
@@ -666,7 +681,6 @@ export const reportsApi = {
       return i % Math.ceil(bucketCount / 6) === 0 ? String(d.getDate()) : '';
     });
 
-    const threshold = (p) => p.low_stock_threshold || 5;
     return {
       total_revenue: round2(revenue),
       total_transactions: transactions,
@@ -679,8 +693,8 @@ export const reportsApi = {
         .slice(0, 10)
         .map((p) => ({ ...p, revenue: round2(p.revenue) })),
       series: { labels, data: series.map(round2), unit: hourly ? 'hour' : 'day' },
-      low_stock_count: products.filter((p) => p.stock > 0 && p.stock <= threshold(p)).length,
-      out_of_stock_count: products.filter((p) => p.stock <= 0).length,
+      low_stock_count: products.filter(isLowStock).length,
+      out_of_stock_count: products.filter(isOutOfStock).length,
       period_label: `${localDateKey(start)} to ${localDateKey(new Date(end.getTime() - DAY))}`,
     };
   },

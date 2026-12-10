@@ -11,7 +11,9 @@ import { useAuth } from '../../../src/context/AuthContext';
 import { productsApi, salesApi, settingsApi, STORAGE_PARKED_CARTS } from '../../../src/services/api';
 import { printerService } from '../../../src/services/printerService';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
-import { lineNet, money, getCurrency } from '../../../src/utils/format';
+import {
+  lineNet, money, getCurrency, isUnlimited, isLowStock, isOutOfStock,
+} from '../../../src/utils/format';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -22,8 +24,8 @@ import { useResponsive } from '../../../src/utils/responsive';
 
 // ─── Product Card ────────────────────────────────────────────
 function ProductCard({ item, onPress }) {
-  const isLow = item.stock <= (item.low_stock_threshold || 5);
-  const isOut = item.stock <= 0;
+  const isLow = isLowStock(item);
+  const isOut = isOutOfStock(item);
 
   return (
     <TouchableOpacity
@@ -36,7 +38,7 @@ function ProductCard({ item, onPress }) {
       <Text style={styles.productPrice}>{money(parseFloat(item.price), 2)}</Text>
       <View style={[styles.stockBadge, isOut ? styles.stockOut : isLow ? styles.stockLow : styles.stockOk]}>
         <Text style={styles.stockBadgeText}>
-          {isOut ? 'Out' : isLow ? `Low: ${item.stock}` : `${item.stock}`}
+          {isUnlimited(item) ? 'Unlimited' : isOut ? 'Out' : isLow ? `Low: ${item.stock}` : `${item.stock}`}
         </Text>
       </View>
     </TouchableOpacity>
@@ -157,7 +159,7 @@ export default function BillingScreen() {
   const handleScanned = async (code) => {
     const product = await productsApi.findByBarcode(code);
     if (!product) { setScanHint(`No product with barcode ${code}`); return; }
-    if (product.stock <= 0) { setScanHint(`${product.name} is out of stock`); return; }
+    if (isOutOfStock(product)) { setScanHint(`${product.name} is out of stock`); return; }
     if (addItem(product)) setScanHint(`Added: ${product.name}`);
     else setScanHint(`Stock limit reached for ${product.name}`);
   };
@@ -197,7 +199,7 @@ export default function BillingScreen() {
     (parked.items || []).forEach((i) => {
       const prod = current.find((p) => p.id === i.id);
       if (!prod) { notes.push(`${i.name}: no longer exists`); return; }
-      const qty = Math.min(i.qty, prod.stock);
+      const qty = isUnlimited(prod) ? i.qty : Math.min(i.qty, prod.stock);
       if (qty <= 0) { notes.push(`${i.name}: out of stock`); return; }
       if (qty < i.qty) notes.push(`${i.name}: reduced to ${qty} (stock)`);
       restored.push({ ...prod, qty, itemDiscount: i.itemDiscount || 0 });

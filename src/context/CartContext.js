@@ -1,9 +1,10 @@
 import React, { createContext, useContext, useState } from 'react';
+import { isUnlimited } from '../utils/format';
 
 const CartContext = createContext(null);
 
-const cap = (product, qty) =>
-  typeof product.stock === 'number' ? Math.min(qty, product.stock) : qty;
+const hasStockLimit = (product) => !isUnlimited(product) && typeof product.stock === 'number';
+const cap = (product, qty) => (hasStockLimit(product) ? Math.min(qty, product.stock) : qty);
 
 export function CartProvider({ children }) {
   const [items, setItems] = useState([]);
@@ -13,10 +14,16 @@ export function CartProvider({ children }) {
   const addItem = (product) => {
     const existing = items.find((i) => i.id === product.id);
     const nextQty = (existing ? existing.qty : 0) + 1;
-    if (typeof product.stock === 'number' && nextQty > product.stock) return false;
+    if (hasStockLimit(product) && nextQty > product.stock) return false;
     setItems((prev) => {
       const found = prev.find((i) => i.id === product.id);
-      if (found) return prev.map((i) => (i.id === product.id ? { ...i, qty: i.qty + 1 } : i));
+      if (found) {
+        // Refresh the stock fields in case the product was edited while it sat in the cart
+        const { stock, unlimited_stock } = product;
+        return prev.map((i) =>
+          i.id === product.id ? { ...i, stock, unlimited_stock, qty: i.qty + 1 } : i
+        );
+      }
       return [...prev, { ...product, qty: 1, itemDiscount: 0 }];
     });
     return true;

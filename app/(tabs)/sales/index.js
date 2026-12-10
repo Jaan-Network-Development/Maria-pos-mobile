@@ -109,7 +109,7 @@ export default function SalesHistoryScreen() {
 
       const sale = selectedSale;
       const refundNote = `Give the customer ${money(amount, 2)} back.`;
-      Alert.alert('Return Completed', `Items returned to stock. ${refundNote}`);
+      Alert.alert('Return Completed', refundNote);
       setRefundModalVisible(false);
       setSelectedSale(null);
       fetchSales();
@@ -355,7 +355,7 @@ export default function SalesHistoryScreen() {
             <View style={styles.modalCard}>
               <Text style={styles.modalTitle}>Return Items</Text>
               <Text style={{ color: Colors.textSecondary, marginVertical: Spacing.sm }}>
-                Choose how many of each item come back. They go back into stock.
+                Choose how many of each item come back. Items with counted stock go back into stock.
               </Text>
 
               <ScrollView style={{ maxHeight: 220 }}>

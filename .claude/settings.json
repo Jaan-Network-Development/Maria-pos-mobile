@@ -4,7 +4,8 @@
       "WebFetch(domain:docs.expo.dev)",
       "WebFetch(domain:support.google.com)",
       "WebFetch(domain:developers.google.com)",
-      "Bash(mkdir -p *)"
+      "Bash(mkdir -p *)",
+      "Bash(grep -E \"^\\(eslint|tsc|expo\\)$\")"
     ],
     "additionalDirectories": [
       "/home/nushan/JaanNetwork/maria-mobile/store-assets"

@@ -14,6 +14,12 @@ export const itemDiscountOf = (item) => item.itemDiscount ?? item.item_discount 
 export const lineNet = (item) =>
   (parseFloat(item.price) || 0) * (item.qty || 0) * (1 - itemDiscountOf(item) / 100);
 
+// Products with unlimited quantity are never counted, capped, or reported as low / out of stock
+export const isUnlimited = (p) => !!p?.unlimited_stock;
+export const isOutOfStock = (p) => !isUnlimited(p) && p.stock <= 0;
+export const isLowStock = (p) =>
+  !isUnlimited(p) && p.stock > 0 && p.stock <= (p.low_stock_threshold || 5);
+
 const pad = (n) => String(n).padStart(2, '0');
 
 // YYYY-MM-DD in local time

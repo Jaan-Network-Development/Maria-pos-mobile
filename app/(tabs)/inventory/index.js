@@ -2,11 +2,13 @@ import React, { useState, useCallback, useMemo } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform,
+  StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform, Switch,
 } from 'react-native';
 import { productsApi } from '../../../src/services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
-import { money, getCurrency } from '../../../src/utils/format';
+import {
+  money, getCurrency, isUnlimited, isLowStock, isOutOfStock,
+} from '../../../src/utils/format';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
 import Screen from '../../../src/components/Screen';
@@ -17,11 +19,14 @@ import { useResponsive } from '../../../src/utils/responsive';
 
 const DEFAULT_CATEGORIES = ['Beverages', 'Snacks', 'Electronics', 'Clothing', 'Other'];
 
-function StockBadge({ stock, threshold = 5 }) {
-  const isOut = stock <= 0;
-  const isLow = stock <= threshold && stock > 0;
+function StockBadge({ product }) {
+  const { stock } = product;
+  const isOut = isOutOfStock(product);
+  const isLow = isLowStock(product);
   const color = isOut ? Colors.danger : isLow ? Colors.warning : Colors.success;
-  const label = isOut ? 'Out of Stock' : isLow ? `Low: ${stock}` : `${stock} in stock`;
+  const label = isUnlimited(product)
+    ? 'Unlimited'
+    : isOut ? 'Out of Stock' : isLow ? `Low: ${stock}` : `${stock} in stock`;
   return (
     <View style={[styles.badge, { backgroundColor: color + '22', borderColor: color }]}>
       <Text style={[styles.badgeText, { color }]}>{label}</Text>
@@ -38,12 +43,14 @@ function ProductRow({ item, onEdit, onDelete, onAdjust, isGrid }) {
       </View>
       <View style={styles.rowRight}>
         <Text style={styles.rowPrice}>{money(parseFloat(item.price), 2)}</Text>
-        <StockBadge stock={item.stock} threshold={item.low_stock_threshold} />
+        <StockBadge product={item} />
       </View>
       <View style={styles.rowActions}>
-        <TouchableOpacity style={styles.editBtn} onPress={() => onAdjust(item)}>
-          <Icon name="download-outline" size={18} color={Colors.textPrimary} />
-        </TouchableOpacity>
+        {!isUnlimited(item) && (
+          <TouchableOpacity style={styles.editBtn} onPress={() => onAdjust(item)}>
+            <Icon name="download-outline" size={18} color={Colors.textPrimary} />
+          </TouchableOpacity>
+        )}
         <TouchableOpacity style={styles.editBtn} onPress={() => onEdit(item)}>
           <Icon name="create-outline" size={18} color={Colors.textPrimary} />
         </TouchableOpacity>
@@ -151,6 +158,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
     sku: product?.sku || '',
     price: String(product?.price || ''),
     cost: String(product?.cost || ''),
+    unlimited_stock: isUnlimited(product),
     stock: String(product?.stock || '0'),
     low_stock_threshold: String(product?.low_stock_threshold || '5'),
     category: product?.category || '',
@@ -264,8 +272,23 @@ function ProductForm({ product, categories, onSave, onClose }) {
         </View>
         {field(`Selling Price (${getCurrency()}) *`, 'price', { keyboardType: 'numeric', placeholder: '0.00' })}
         {field(`Cost Price (${getCurrency()})`, 'cost', { keyboardType: 'numeric', placeholder: '0.00' })}
-        {field('Stock Qty', 'stock', { keyboardType: 'numeric', placeholder: '0' })}
-        {field('Low Stock Alert Threshold', 'low_stock_threshold', { keyboardType: 'numeric', placeholder: '5' })}
+        <View style={[styles.formGroup, styles.switchRow]}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.formLabel}>Unlimited Quantity</Text>
+            <Text style={styles.switchHint}>Stock is not counted and never runs out</Text>
+          </View>
+          <Switch
+            value={form.unlimited_stock}
+            onValueChange={(v) => setForm((p) => ({ ...p, unlimited_stock: v }))}
+            trackColor={{ true: Colors.accent }}
+          />
+        </View>
+        {!form.unlimited_stock && (
+          <>
+            {field('Stock Qty', 'stock', { keyboardType: 'numeric', placeholder: '0' })}
+            {field('Low Stock Alert Threshold', 'low_stock_threshold', { keyboardType: 'numeric', placeholder: '5' })}
+          </>
+        )}
       </ScrollView>
       <BarcodeScannerModal
         visible={scanOpen}
@@ -339,8 +362,8 @@ export default function InventoryScreen() {
   const openEdit = (p) => { setFormProduct(p); setFormVisible(true); };
   const onSaved = () => { setFormVisible(false); fetchProducts(); };
 
-  const lowCount = products.filter((p) => p.stock > 0 && p.stock <= (p.low_stock_threshold || 5)).length;
-  const outCount = products.filter((p) => p.stock <= 0).length;
+  const lowCount = products.filter(isLowStock).length;
+  const outCount = products.filter(isOutOfStock).length;
 
   return (
     <Screen>
@@ -571,6 +594,8 @@ const styles = StyleSheet.create({
   },
   formTitle: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary },
   formGroup: { marginBottom: Spacing.md },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  switchHint: { fontSize: FontSizes.xs, color: Colors.textSecondary },
   formLabel: { fontSize: FontSizes.sm, fontWeight: '600', color: Colors.textSecondary, marginBottom: 6 },
   formInput: {
     backgroundColor: Colors.secondary,
