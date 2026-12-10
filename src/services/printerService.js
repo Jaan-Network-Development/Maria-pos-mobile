@@ -8,7 +8,7 @@ import { Buffer } from 'buffer';
 import { settingsApi } from './api';
 import { logoToEscPos } from '../utils/logo';
 import { escapeHtml } from '../utils/format';
-import { buildReceipt } from '../utils/receipt';
+import { buildReceipt, buildPaymentReceipt } from '../utils/receipt';
 
 const PRINTER_KEY = 'printer_config';
 
@@ -85,6 +85,15 @@ async function printBluetooth(address, receiptLines, { logo, paperMm, barcode })
   await device.write(toAscii(text) + '\n', 'ascii');
   await device.write((barcode ? barcodeCommand(barcode) : '') + '\n\n\n' + ESC_CUT, 'ascii');
 }
+
+// expo-print allows one print at a time and fails any other with "already in progress".
+// Print jobs run one after another instead, so a second request waits for the first.
+let printQueue = Promise.resolve();
+const runPrintJob = (job) => {
+  const run = printQueue.then(job, job);
+  printQueue = run.catch(() => {});
+  return run;
+};
 
 const isCancel = (err) => /cancel|did not complete/i.test(err?.message || '');
 
@@ -185,13 +194,15 @@ export const printerService = {
       </html>
     `;
 
-    try {
-      await Print.printAsync({ html, printerUrl: config.printerUrl || undefined });
-      return true;
-    } catch (err) {
-      if (isCancel(err)) return false;
-      throw err;
-    }
+    return runPrintJob(async () => {
+      try {
+        await Print.printAsync({ html, printerUrl: config.printerUrl || undefined });
+        return true;
+      } catch (err) {
+        if (isCancel(err)) return false;
+        throw err;
+      }
+    });
   },
 
   // Builds and prints a receipt from a stored sale record
@@ -199,5 +210,12 @@ export const printerService = {
     const [store, config] = await Promise.all([settingsApi.get(), printerService.getConfig()]);
     const lines = buildReceipt(sale, store, { paperMm: config?.paperMm, reprint });
     return printerService.print(lines, { barcode: sale.receipt_no });
+  },
+
+  // Prints the receipt for a credit repayment
+  printRepayment: async (repayment, { reprint = false } = {}) => {
+    const [store, config] = await Promise.all([settingsApi.get(), printerService.getConfig()]);
+    const lines = buildPaymentReceipt(repayment, store, { paperMm: config?.paperMm, reprint });
+    return printerService.print(lines, { barcode: repayment.receipt_no });
   },
 };

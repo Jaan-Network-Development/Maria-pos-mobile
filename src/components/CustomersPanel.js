@@ -8,7 +8,9 @@ import { Colors, FontSizes, Spacing, Radius } from '../theme/colors';
 import { money, getCurrency, PRICE_TYPES, dueDateKey, daysLate, round2, priceTypeOf } from '../utils/format';
 import { createStatementPdf, sharePdf } from '../utils/pdfReport';
 import { useBusinessMode } from '../utils/useBusinessMode';
-import { REPAYMENT_METHODS } from '../utils/payments';
+import { REPAYMENT_METHODS, paymentLabel } from '../utils/payments';
+import { printerService } from '../services/printerService';
+import { useAuth } from '../context/AuthContext';
 import Icon from './Icon';
 
 const available = (c) => Math.max(0, (c.credit_limit || 0) - (c.credit_balance || 0));
@@ -54,7 +56,9 @@ const LIST_FILTERS = [
 function CustomerDetail({ customer, onChanged, onEdit }) {
   // Price type, area, payment terms and due dates are distributor features
   const distributor = useBusinessMode() === 'distributor';
+  const { user } = useAuth();
   const [bills, setBills] = useState([]);
+  const [repayments, setRepayments] = useState([]);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('Cash');
   const [reference, setReference] = useState('');
@@ -62,7 +66,16 @@ function CustomerDetail({ customer, onChanged, onEdit }) {
 
   const loadBills = useCallback(() => {
     customersApi.getCreditBills(customer.id).then(setBills).catch((e) => Alert.alert('Error', e.message));
+    customersApi.getRepayments(customer.id).then(setRepayments).catch(() => {});
   }, [customer.id]);
+
+  const printPayment = async (rep, reprint = false) => {
+    try {
+      await printerService.printRepayment(rep, { reprint });
+    } catch (e) {
+      Alert.alert('Print Failed', e.message);
+    }
+  };
   useEffect(loadBills, [loadBills]);
 
   const run = async (action) => {
@@ -80,12 +93,26 @@ function CustomerDetail({ customer, onChanged, onEdit }) {
     if (method === 'Cheque' && !reference.trim()) throw new Error('Enter the cheque number.');
     const res = await customersApi.recordRepayment({
       customerId: customer.id, amount, paymentMethod: method, reference,
+      cashier: user?.full_name || user?.username || '',
     });
     setAmount('');
     setReference('');
     await onChanged();
     loadBills();
-    Alert.alert('Repayment Recorded', `Outstanding balance: ${money(res.updated_balance)}`);
+    const r = res.repayment;
+    Alert.alert(
+      'Payment Received',
+      [
+        `Receipt: ${r.receipt_no}`,
+        `Previous balance: ${money(r.balance_before)}`,
+        `Paid: ${money(r.amount)} (${r.method})`,
+        r.balance_after > 0.009 ? `Balance due: ${money(r.balance_after)}` : 'All credit is now paid.',
+      ].join('\n'),
+      [
+        { text: 'Done', style: 'cancel' },
+        { text: 'Print Receipt', onPress: () => printPayment(r) },
+      ]
+    );
   });
 
   const shareStatement = () => run(async () => {
@@ -141,8 +168,16 @@ function CustomerDetail({ customer, onChanged, onEdit }) {
       {owed > 0.009 && (
         <View style={styles.box}>
           <Text style={styles.heading}>Record Repayment</Text>
-          <Field label={`Amount (${getCurrency()})`} value={amount} onChangeText={setAmount}
+          <Field label={`Amount (${getCurrency()})`} value={amount} onChangeText={(v) => setAmount(v.replace(',', '.'))}
             keyboardType="decimal-pad" placeholder={owed.toFixed(2)} />
+          <TouchableOpacity style={styles.fullBtn} onPress={() => setAmount(owed.toFixed(2))}>
+            <Text style={styles.editBtnText}>Pay full balance ({money(owed)})</Text>
+          </TouchableOpacity>
+          {parseFloat(amount) > 0 && (
+            <Text style={styles.sub}>
+              Balance after this payment: {money(Math.max(0, round2(owed - (parseFloat(amount) || 0))))}
+            </Text>
+          )}
           <View style={styles.chips}>
             {REPAYMENT_METHODS.map((m) => (
               <TouchableOpacity key={m.key} style={[styles.chip, method === m.key && styles.chipActive]} onPress={() => setMethod(m.key)}>
@@ -156,6 +191,26 @@ function CustomerDetail({ customer, onChanged, onEdit }) {
           )}
           <Button title="Save Repayment" onPress={repay} disabled={busy} />
         </View>
+      )}
+
+      {repayments.length > 0 && (
+        <>
+          <Text style={styles.heading}>Payment History</Text>
+          {repayments.map((r) => (
+            <View key={r.id} style={styles.billRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.billNo}>{r.receipt_no || 'Payment'}</Text>
+                <Text style={styles.sub}>{new Date(r.at).toLocaleDateString()} • {paymentLabel({ method: r.method, reference: r.reference })}</Text>
+                {r.balance_after != null && <Text style={styles.sub}>Balance after: {money(r.balance_after)}</Text>}
+              </View>
+              <Text style={[styles.billDue, { color: Colors.success }]}>{money(r.amount)}</Text>
+              <TouchableOpacity onPress={() => printPayment(r, true)} style={{ marginLeft: Spacing.sm }}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <Icon name="print-outline" size={22} color={Colors.accent} />
+              </TouchableOpacity>
+            </View>
+          ))}
+        </>
       )}
 
       <Text style={styles.heading}>Credit Bills</Text>
@@ -252,13 +307,14 @@ function CustomerForm({ customer, initialName = '', onSaved }) {
 }
 
 // With onSelect it picks a customer for a sale; without it, it manages credit and repayments.
-export default function CustomersPanel({ onSelect, onClose }) {
+// creditMode opens it as the Credit screen: customers who owe money first
+export default function CustomersPanel({ onSelect, onClose, creditMode = false }) {
   const [customers, setCustomers] = useState([]);
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState(creditMode ? 'owes' : 'all');
   const [areaFilter, setAreaFilter] = useState('all');
   const [overdueById, setOverdueById] = useState({});
   const distributor = useBusinessMode() === 'distributor';
@@ -314,7 +370,7 @@ export default function CustomersPanel({ onSelect, onClose }) {
         <Text style={styles.title}>
           {distributor
             ? (adding ? 'New Shop' : editing ? 'Edit Shop' : selected ? 'Shop' : onSelect ? 'Select Shop' : 'Shops & Credit')
-            : (adding ? 'New Customer' : editing ? 'Edit Customer' : selected ? 'Customer' : onSelect ? 'Select Customer' : 'Customers & Credit')}
+            : (adding ? 'New Customer' : editing ? 'Edit Customer' : selected ? 'Customer' : onSelect ? 'Select Customer' : creditMode ? 'Credit' : 'Customers & Credit')}
         </Text>
         <TouchableOpacity onPress={() => { setSelectedId(null); setAdding(true); }} disabled={inSubView}>
           <Icon name="person-add-outline" size={24} color={inSubView ? 'transparent' : Colors.accent} />
@@ -392,6 +448,7 @@ export default function CustomersPanel({ onSelect, onClose }) {
 }
 
 const styles = StyleSheet.create({
+  fullBtn: { alignSelf: 'flex-start', paddingVertical: 6, marginBottom: Spacing.xs },
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     padding: Spacing.lg, borderBottomWidth: 1, borderBottomColor: Colors.border,

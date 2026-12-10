@@ -33,6 +33,12 @@ function Details({ row, onChange }) {
   return null;
 }
 
+// The part of a credit sale that is paid straight away
+const newPaid = (method, amount) => ({
+  key: `paid-${method}`, method, amount: amount.toFixed(2), reference: '', bank: '', cheque_date: '',
+});
+const PAID_NOW_METHODS = ['Cash', 'Card', 'Bank Transfer', 'Online / QR'];
+
 // Single or split payment for a bill. onConfirm(rows, customer)
 // The customer belongs to the cart (it sets the prices), so changing it here re-prices the bill.
 export default function PaymentForm({ total, customer, onCustomerChange, processing, onCancel, onConfirm }) {
@@ -43,6 +49,9 @@ export default function PaymentForm({ total, customer, onCustomerChange, process
   const [split, setSplit] = useState(false);
   const [rows, setRows] = useState(() => [newRow('Cash')]);
   const [picking, setPicking] = useState(false);
+  // Credit sale: part can be paid now, the rest goes on the customer's balance
+  const [paidNow, setPaidNow] = useState('');
+  const [paidMethod, setPaidMethod] = useState('Cash');
 
   if (picking) {
     return (
@@ -58,11 +67,19 @@ export default function PaymentForm({ total, customer, onCustomerChange, process
     );
   }
 
-  // A single non-cash payment is always for the whole bill
+  const creditSale = !split && rows[0].method === 'Credit';
+  const paidValue = creditSale ? round2(parseFloat(paidNow) || 0) : 0;
+  const onCredit = creditSale ? round2(Math.max(0, total - paidValue)) : 0;
+  // A single non-cash payment is always for the whole bill. A credit sale with a part paid now
+  // is stored as two payments: what was paid now and the credit for the rest.
   const effective = split || rows[0].method === 'Cash'
     ? rows
-    : [{ ...rows[0], amount: total.toFixed(2) }];
-  const result = buildPayment(effective, total, { customer });
+    : creditSale && paidValue > 0
+      ? [{ ...newPaid(paidMethod, paidValue) }, { ...rows[0], amount: onCredit.toFixed(2) }]
+      : [{ ...rows[0], amount: total.toFixed(2) }];
+  const result = creditSale && paidValue >= total - 0.001
+    ? { error: 'The amount paid now covers the whole bill. Choose Cash (or another method) instead of Credit.' }
+    : buildPayment(effective, total, { customer });
   const entered = round2(rows.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0));
   const remaining = round2(total - entered);
   const usesCredit = rows.some((r) => r.method === 'Credit');
@@ -76,7 +93,7 @@ export default function PaymentForm({ total, customer, onCustomerChange, process
   };
 
   const pickMethod = (method) => {
-    if (!split) { setRows([newRow(method)]); return; }
+    if (!split) { setRows([newRow(method)]); setPaidNow(''); return; }
     // New split line starts with whatever is still unpaid
     setRows((p) => [...p, newRow(method, remaining > 0 ? remaining.toFixed(2) : '')]);
   };
@@ -109,6 +126,51 @@ export default function PaymentForm({ total, customer, onCustomerChange, process
             );
           })}
         </View>
+
+        {creditSale && (
+          <View style={styles.creditBox}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: Spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <Input
+                  label={`Paid Now (${getCurrency()}) - optional`}
+                  keyboardType="decimal-pad"
+                  value={paidNow}
+                  onChangeText={(v) => setPaidNow(v.replace(',', '.'))}
+                  placeholder="0.00"
+                />
+              </View>
+            </View>
+            {paidValue > 0 && (
+              <View style={styles.paidMethods}>
+                {PAID_NOW_METHODS.map((m) => (
+                  <TouchableOpacity key={m} style={[styles.paidChip, paidMethod === m && styles.paidChipActive]} onPress={() => setPaidMethod(m)}>
+                    <Text style={[styles.paidChipText, paidMethod === m && { color: Colors.accent }]}>
+                      {m === 'Online / QR' ? 'QR' : m}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+            <View style={styles.sumRow}>
+              <Text style={styles.sumLabel}>Bill total</Text>
+              <Text style={styles.sumValue}>{money(total)}</Text>
+            </View>
+            <View style={styles.sumRow}>
+              <Text style={styles.sumLabel}>Paid now</Text>
+              <Text style={[styles.sumValue, { color: Colors.success }]}>{money(paidValue)}</Text>
+            </View>
+            <View style={[styles.sumRow, styles.sumTotal]}>
+              <Text style={styles.sumStrong}>Balance on credit</Text>
+              <Text style={[styles.sumStrong, { color: Colors.danger }]}>{money(onCredit)}</Text>
+            </View>
+            {customer && (
+              <Text style={styles.sumNote}>
+                {customer.name} will owe {money(round2((customer.credit_balance || 0) + onCredit))} in total
+                {(customer.credit_balance || 0) > 0.009 ? ` (already owes ${money(customer.credit_balance)})` : ''}
+              </Text>
+            )}
+          </View>
+        )}
 
         {rows.map((row) => (
           <View key={row.key} style={split ? styles.splitBox : undefined}>
@@ -193,6 +255,23 @@ const styles = StyleSheet.create({
   },
   methodActive: { borderColor: Colors.accent, backgroundColor: Colors.accentLight },
   methodText: { fontSize: FontSizes.sm, fontWeight: '700', color: Colors.textSecondary, textAlign: 'center' },
+  creditBox: {
+    borderWidth: 1.5, borderColor: Colors.border, borderRadius: Radius.md, padding: Spacing.md,
+    marginTop: Spacing.md, backgroundColor: Colors.secondary,
+  },
+  paidMethods: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, marginBottom: Spacing.sm },
+  paidChip: {
+    paddingHorizontal: Spacing.md, paddingVertical: 6, borderRadius: Radius.full,
+    borderWidth: 1.5, borderColor: Colors.border, backgroundColor: Colors.primary,
+  },
+  paidChipActive: { borderColor: Colors.accent, backgroundColor: Colors.accentLight },
+  paidChipText: { fontSize: FontSizes.sm, fontWeight: '700', color: Colors.textSecondary },
+  sumRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 3 },
+  sumTotal: { borderTopWidth: 1, borderTopColor: Colors.border, marginTop: 4, paddingTop: 6 },
+  sumLabel: { fontSize: FontSizes.md, color: Colors.textSecondary },
+  sumValue: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary },
+  sumStrong: { fontSize: FontSizes.lg, fontWeight: '900', color: Colors.textPrimary },
+  sumNote: { fontSize: FontSizes.sm, color: Colors.textSecondary, marginTop: Spacing.xs },
   splitBox: { borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.md, padding: Spacing.md, marginTop: Spacing.md },
   splitHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   splitMethod: { fontSize: FontSizes.lg, fontWeight: '800', color: Colors.textPrimary },

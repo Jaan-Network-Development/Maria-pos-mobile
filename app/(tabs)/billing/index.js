@@ -148,6 +148,7 @@ export default function BillingScreen() {
 
   // Barcode scanner
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [creditOpen, setCreditOpen] = useState(false); // Credit screen: who owes, take payments
   const [scanHint, setScanHint] = useState('');
 
   // iOS cannot present a modal until the previous one has finished dismissing. Modal.onDismiss
@@ -357,7 +358,11 @@ export default function BillingScreen() {
     setPaymentModal(true);
   };
 
+  // A ref blocks a quick second tap at once (the processing state only disables the button after a re-render)
+  const checkingOutRef = useRef(false);
   const handleConfirmSale = async (paymentRows, customer) => {
+    if (checkingOutRef.current) return;
+    checkingOutRef.current = true;
     setProcessing(true);
     try {
       const receiptNo = `RCP-${Date.now().toString().slice(-6)}`;
@@ -403,6 +408,7 @@ export default function BillingScreen() {
     } catch (e) {
       Alert.alert('Sale Error', e.message);
     } finally {
+      checkingOutRef.current = false;
       setProcessing(false);
     }
   };
@@ -550,6 +556,10 @@ export default function BillingScreen() {
                 <Text style={styles.parkedBadgeText}>Parked ({parkedCarts.length})</Text>
               </TouchableOpacity>
             )}
+            <TouchableOpacity style={styles.scanHeaderBtn} onPress={() => setCreditOpen(true)}>
+              <Icon name="wallet-outline" size={16} color={Colors.textPrimary} />
+              <Text style={styles.scanHeaderText}>Credit</Text>
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.scanHeaderBtn}
               onPress={() => { setScanHint(''); setScannerOpen(true); }}
@@ -609,6 +619,20 @@ export default function BillingScreen() {
         {/* Tablet / Landscape: side cart */}
         {showSideCart && renderCartPanel()}
       </View>
+
+      {/* Credit: customers who owe, record their payments and print the payment receipt */}
+      <Modal
+        visible={creditOpen}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setCreditOpen(false)}
+      >
+        <SafeAreaProvider>
+          <SafeAreaView style={{ flex: 1, backgroundColor: Colors.primary }}>
+            {creditOpen && <CustomersPanel creditMode onClose={() => setCreditOpen(false)} />}
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
 
       <BarcodeScannerModal
         visible={scannerOpen}

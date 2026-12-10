@@ -470,9 +470,11 @@ const cleanCustomer = (data, segment) => {
   };
 };
 
-// Pays an amount towards a customer's oldest unpaid credit bills first (changes bills in place)
+// Pays an amount towards a customer's oldest unpaid credit bills first (changes bills in place).
+// Returns what went to each bill: [{ receipt_no, amount, remaining }]
 const applyToOldestBills = (bills, customerId, amount) => {
   let left = amount;
+  const applied = [];
   bills
     .filter((b) => b.customer_id === customerId && b.remaining_amount > 0)
     .sort((a, b) => new Date(a.date) - new Date(b.date))
@@ -483,7 +485,9 @@ const applyToOldestBills = (bills, customerId, amount) => {
       bill.remaining_amount = round2(bill.remaining_amount - applyNow);
       bill.status = bill.remaining_amount <= 0.01 ? 'paid' : 'partial';
       left = round2(left - applyNow);
+      applied.push({ receipt_no: bill.receipt_no, amount: round2(applyNow), remaining: bill.remaining_amount });
     });
+  return applied;
 };
 
 export const customersApi = {
@@ -568,8 +572,14 @@ export const customersApi = {
     return bills.filter((b) => b.customer_id === customerId);
   },
 
+  // Payments the customer made towards their credit, newest first
+  getRepayments: async (customerId) => {
+    const repayments = await getStored(KEYS.repayments);
+    return repayments.filter((r) => r.customer_id === customerId);
+  },
+
   recordRepayment: async ({
-    customerId, amount, paymentMethod = 'Cash', reference = '', notes = '',
+    customerId, amount, paymentMethod = 'Cash', reference = '', notes = '', cashier = '',
   }) => {
     const customers = await getStored(KEYS.customers);
     const bills = await getStored(KEYS.creditBills);
@@ -586,19 +596,26 @@ export const customersApi = {
 
     customers[custIdx].credit_balance = Math.max(0, round2(balance - payAmount));
 
-    applyToOldestBills(bills, customerId, payAmount);
+    const applied = applyToOldestBills(bills, customerId, payAmount);
 
     const repaymentId = uid('pay');
-    repayments.unshift({
+    // Everything the payment receipt needs, so it can be printed again later
+    const repayment = {
       id: repaymentId,
+      receipt_no: `PAY-${Date.now().toString().slice(-6)}`,
       customer_id: customerId,
       customer_name: customers[custIdx].name,
-      amount: payAmount,
+      amount: round2(payAmount),
       method: paymentMethod,
       reference: reference.trim(),
       notes,
+      cashier,
+      balance_before: round2(balance),
+      balance_after: customers[custIdx].credit_balance,
+      applied,
       at: new Date().toISOString(),
-    });
+    };
+    repayments.unshift(repayment);
 
     await multiSave([
       [KEYS.customers, customers],
@@ -606,7 +623,9 @@ export const customersApi = {
       [KEYS.repayments, repayments],
     ]);
 
-    return { success: true, updated_balance: customers[custIdx].credit_balance, repayment_id: repaymentId };
+    return {
+      success: true, updated_balance: customers[custIdx].credit_balance, repayment_id: repaymentId, repayment,
+    };
   },
 };
 
@@ -671,6 +690,7 @@ export const salesApi = {
 
     if (cIdx !== -1) {
       customers[cIdx].total_spent = (customers[cIdx].total_spent || 0) + data.total;
+      saleRecord.previous_balance = round2(customers[cIdx].credit_balance || 0);
       if (credit > 0) {
         customers[cIdx].credit_balance = round2((customers[cIdx].credit_balance || 0) + credit);
         bills.unshift({
@@ -693,6 +713,7 @@ export const salesApi = {
           status: 'pending',
         });
       }
+      saleRecord.balance_after = round2(customers[cIdx].credit_balance || 0);
     }
 
     await multiSave([
