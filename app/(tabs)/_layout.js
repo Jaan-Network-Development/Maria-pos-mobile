@@ -77,13 +77,6 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
-        name="sales/index"
-        options={{
-          title: 'Sales',
-          tabBarIcon: ({ focused }) => <TabIcon name="list" focused={focused} />,
-        }}
-      />
-      <Tabs.Screen
         name="inventory/index"
         options={{
           title: 'Inventory',
@@ -95,6 +88,13 @@ export default function TabsLayout() {
         options={{
           title: 'Reports',
           tabBarIcon: ({ focused }) => <TabIcon name="bar-chart" focused={focused} />,
+        }}
+      />
+      <Tabs.Screen
+        name="sales/index"
+        options={{
+          title: 'Sales',
+          tabBarIcon: ({ focused }) => <TabIcon name="list" focused={focused} />,
         }}
       />
       <Tabs.Screen
