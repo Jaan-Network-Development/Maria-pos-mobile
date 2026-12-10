@@ -9,7 +9,7 @@ import {
 } from './dummyData';
 import {
   lineNet, setBusinessMode, localDateKey, parseDateKey, money, setCurrency, round2, round3, qtyLabel,
-  itemUnits, isLowStock, isOutOfStock, isExpired, expiryInfo,
+  itemUnits, isUnlimited, isLowStock, isOutOfStock, isExpired, expiryInfo,
   addDays, daysLate, DEFAULT_PAYMENT_DAYS, getBusinessMode, segmentOf,
 } from '../utils/format';
 import { paymentsOf, creditPortion, buildPayment } from '../utils/payments';
@@ -73,7 +73,9 @@ const cleanProduct = (p) => {
   }
   const caseSize = weighted || p.case_size === '' || p.case_size == null ? 0 : Number(p.case_size);
   if (!Number.isInteger(caseSize) || caseSize < 0) throw new Error('Pieces per case must be a whole number.');
-  const stock = Math.max(0, qtyNum(p.stock));
+  // Unlimited-quantity products are never counted, so their stock is kept at 0
+  const unlimited = !!p.unlimited_stock;
+  const stock = unlimited ? 0 : Math.max(0, qtyNum(p.stock));
   if (!weighted && !Number.isInteger(stock)) {
     throw new Error('Stock must be a whole number for products sold by piece.');
   }
@@ -85,6 +87,7 @@ const cleanProduct = (p) => {
     wholesale_price: wholesale, // 0 = no wholesale price, retail price is used
     case_size: caseSize >= 2 ? caseSize : 0, // pieces per case; 0 = not sold in cases
     cost: num(p.cost),
+    unlimited_stock: unlimited,
     stock,
     low_stock_threshold: threshold(p.low_stock_threshold),
     expiry_date: expiry,
@@ -299,6 +302,7 @@ export const productsApi = {
 
     const prev = items[idx];
     items[idx] = cleanProduct({ ...prev, ...data });
+    const unlimited = isUnlimited(items[idx]);
 
     const entries = [[KEYS.products, items]];
     if (items[idx].stock !== prev.stock) {
@@ -309,7 +313,7 @@ export const productsApi = {
         product_name: items[idx].name,
         delta: round3(items[idx].stock - prev.stock),
         stock_after: items[idx].stock,
-        reason: 'Edited in product form',
+        reason: unlimited ? 'Changed to unlimited quantity' : 'Edited in product form',
         at: new Date().toISOString(),
       });
       entries.push([KEYS.stockLog, log]);
@@ -400,6 +404,7 @@ export const productsApi = {
     const items = await getStored(KEYS.products);
     const idx = items.findIndex((p) => p.id === id);
     if (idx === -1) throw new Error('Product not found.');
+    if (isUnlimited(items[idx])) throw new Error('This product has unlimited quantity; there is no stock to adjust.');
     if (items[idx].sell_by !== 'weight' && !Number.isInteger(d)) {
       throw new Error('Enter a whole number for products sold by piece.');
     }
@@ -645,7 +650,7 @@ export const salesApi = {
       const prod = products.find((p) => p.id === cartItem.id);
       if (!prod) continue;
       if (isExpired(prod)) throw new Error(`"${prod.name}" expired on ${prod.expiry_date}.`);
-      if (prod.stock < cartItem.qty - 0.0005) {
+      if (!isUnlimited(prod) && prod.stock < cartItem.qty - 0.0005) {
         throw new Error(
           prod.stock <= 0
             ? `"${prod.name}" is out of stock.`
@@ -665,10 +670,16 @@ export const salesApi = {
     const saleId = uid('sale');
     const receiptNo = data.receipt_no || data.receiptNo || `RCP-${Date.now().toString().slice(-6)}`;
 
-    // Snapshot cost on each line so profit stays correct if the product cost changes later
+    // Snapshot cost on each line so profit stays correct if the product cost changes later.
+    // stock_untracked marks lines that took nothing from stock, so a return adds nothing back.
     const items = data.items.map((i) => {
       const prod = products.find((p) => p.id === i.id);
-      return { ...i, cost: prod ? prod.cost || 0 : i.cost || 0, sku: prod?.sku || '' };
+      return {
+        ...i,
+        cost: prod ? prod.cost || 0 : i.cost || 0,
+        sku: prod?.sku || '',
+        stock_untracked: isUnlimited(prod),
+      };
     });
 
     const { payment_rows: _rows, ...saleData } = data;
@@ -685,7 +696,9 @@ export const salesApi = {
 
     items.forEach((cartItem) => {
       const prod = products.find((p) => p.id === cartItem.id);
-      if (prod) prod.stock = Math.max(0, round3(prod.stock - cartItem.qty));
+      if (prod && !cartItem.stock_untracked) {
+        prod.stock = Math.max(0, round3(prod.stock - cartItem.qty));
+      }
     });
 
     if (cIdx !== -1) {
@@ -808,7 +821,8 @@ export const salesApi = {
       const products = await getStored(KEYS.products);
       returned.forEach((r) => {
         const prod = products.find((p) => p.id === r.id);
-        if (prod) prod.stock = round3(prod.stock + r.qty);
+        const line = sale.items.find((l) => l.id === r.id);
+        if (prod && !isUnlimited(prod) && !line?.stock_untracked) prod.stock = round3(prod.stock + r.qty);
       });
       entries.push([KEYS.products, products]);
     }

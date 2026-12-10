@@ -166,9 +166,11 @@ export const daysLate = (bill, customer, now = new Date()) => {
 };
 
 // ── Stock & expiry ──
+// Products with unlimited quantity are never counted, capped, or reported as low / out of stock
+export const isUnlimited = (p) => !!p?.unlimited_stock;
 export const lowThreshold = (p) => Number(p.low_stock_threshold ?? 5);
-export const isOutOfStock = (p) => (p.stock || 0) <= 0;
-export const isLowStock = (p) => !isOutOfStock(p) && p.stock <= lowThreshold(p);
+export const isOutOfStock = (p) => !isUnlimited(p) && (p.stock || 0) <= 0;
+export const isLowStock = (p) => !isUnlimited(p) && !isOutOfStock(p) && p.stock <= lowThreshold(p);
 
 export const EXPIRY_WARNING_DAYS = 30;
 

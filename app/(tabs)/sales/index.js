@@ -141,7 +141,7 @@ export default function SalesHistoryScreen() {
       });
 
       const refundNote = [
-        restock ? 'Items returned to stock.' : 'Items written off (not put back in stock).',
+        restock ? 'Items with counted stock returned to stock.' : 'Items written off (not put back in stock).',
         creditCancelled > 0 ? `${money(creditCancelled)} was removed from this bill's credit.` : null,
         balanceApplied > 0 ? `${money(balanceApplied)} was taken off the customer's other unpaid bills.` : null,
         handBack > 0 ? `Give the customer ${money(handBack)} back.` : null,

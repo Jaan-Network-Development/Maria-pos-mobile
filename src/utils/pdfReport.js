@@ -6,7 +6,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { productsApi, salesApi, customersApi, reportsApi, settingsApi, rangeBounds } from '../services/api';
 import {
   money, escapeHtml, qtyLabel, priceLabel, discountLabel, lineNet, lineGross, localDateKey,
-  expiryInfo, isLowStock, isOutOfStock, round3, dueDateKey, daysLate, round2, isDistributor,
+  expiryInfo, isUnlimited, isLowStock, isOutOfStock, round3, dueDateKey, daysLate, round2, isDistributor,
   getBusinessMode, isShopCustomer,
 } from './format';
 import { paymentsOf, paymentLabel, creditPortion } from './payments';
@@ -136,7 +136,7 @@ async function inventorySection() {
     .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
 
   const status = (p) => [
-    isOutOfStock(p) ? 'Out of stock' : isLowStock(p) ? 'Low stock' : 'In stock',
+    isUnlimited(p) ? 'Unlimited' : isOutOfStock(p) ? 'Out of stock' : isLowStock(p) ? 'Low stock' : 'In stock',
     expiryInfo(p)?.status === 'expired' ? 'Expired' : expiryInfo(p)?.status === 'soon' ? 'Expiring' : null,
   ].filter(Boolean).join(', ');
 
@@ -151,8 +151,8 @@ async function inventorySection() {
       e(priceLabel(p)),
       e(money(p.cost)),
       e(discountLabel(p) || '—'),
-      e(qtyLabel(p, p.stock)),
-      e(qtyLabel(p, p.low_stock_threshold ?? 5)),
+      e(isUnlimited(p) ? 'Unlimited' : qtyLabel(p, p.stock)),
+      e(isUnlimited(p) ? '—' : qtyLabel(p, p.low_stock_threshold ?? 5)),
       e(p.expiry_date || '—'),
       e(status(p)),
       e(money(p.cost * p.stock)),

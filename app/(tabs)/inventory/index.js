@@ -2,13 +2,13 @@ import React, { useState, useCallback, useMemo } from 'react';
 import { useFocusEffect } from 'expo-router';
 import {
   View, Text, FlatList, TextInput, TouchableOpacity,
-  StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform,
+  StyleSheet, ActivityIndicator, Alert, Modal, ScrollView, Platform, Switch,
 } from 'react-native';
 import { productsApi } from '../../../src/services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import {
   money, getCurrency, WEIGHT_UNITS, hasWholesale, priceFor, packLabel, isDistributor, isWeighted, unitOf, priceLabel, discountLabel,
-  isLowStock, isOutOfStock, expiryInfo,
+  isUnlimited, isLowStock, isOutOfStock, expiryInfo,
 } from '../../../src/utils/format';
 import { pickProductImage, deleteProductImage } from '../../../src/utils/productImages';
 import ProductImage from '../../../src/components/ProductImage';
@@ -34,6 +34,7 @@ function Badge({ label, color }) {
 }
 
 function StockBadge({ item }) {
+  if (isUnlimited(item)) return <Badge color={Colors.success} label="Unlimited" />;
   const stock = packLabel(item, item.stock, true);
   if (isOutOfStock(item)) return <Badge color={Colors.danger} label="Out of Stock" />;
   if (isLowStock(item)) return <Badge color={Colors.warning} label={`Low: ${stock}`} />;
@@ -57,9 +58,11 @@ function ProductRow({ item, onEdit, onDelete, onAdjust, isGrid }) {
         )}
         {/* Actions sit in a row under the SKU line */}
         <View style={styles.rowActions}>
-          <TouchableOpacity style={styles.editBtn} onPress={() => onAdjust(item)} accessibilityLabel="Adjust stock">
-            <Icon name="download-outline" size={18} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          {!isUnlimited(item) && (
+            <TouchableOpacity style={styles.editBtn} onPress={() => onAdjust(item)} accessibilityLabel="Adjust stock">
+              <Icon name="download-outline" size={18} color={Colors.textPrimary} />
+            </TouchableOpacity>
+          )}
           <TouchableOpacity style={styles.editBtn} onPress={() => onEdit(item)} accessibilityLabel="Edit product">
             <Icon name="create-outline" size={18} color={Colors.textPrimary} />
           </TouchableOpacity>
@@ -184,6 +187,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
     wholesale_price: product?.wholesale_price ? String(product.wholesale_price) : '',
     case_size: product?.case_size ? String(product.case_size) : '',
     cost: String(product?.cost || ''),
+    unlimited_stock: isUnlimited(product),
     stock: String(product?.stock ?? '0'),
     low_stock_threshold: String(product?.low_stock_threshold ?? '5'),
     category: product?.category || '',
@@ -381,8 +385,23 @@ function ProductForm({ product, categories, onSave, onClose }) {
           />
         </View>
         {distributor && !weighted && field('Pieces per Case', 'case_size', { keyboardType: 'number-pad', placeholder: 'e.g. 24 (leave empty if not sold in cases)' })}
-        {field(`Stock${weighted ? ` (${form.unit})` : ' Qty (pieces)'}`, 'stock', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '0' })}
-        {field(`Low Stock Alert Threshold${weighted ? ` (${form.unit})` : ''}`, 'low_stock_threshold', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '5' })}
+        <View style={[styles.formGroup, styles.switchRow]}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.formLabel}>Unlimited Quantity</Text>
+            <Text style={styles.switchHint}>Stock is not counted and never runs out</Text>
+          </View>
+          <Switch
+            value={form.unlimited_stock}
+            onValueChange={(v) => setForm((p) => ({ ...p, unlimited_stock: v }))}
+            trackColor={{ true: Colors.accent }}
+          />
+        </View>
+        {!form.unlimited_stock && (
+          <>
+            {field(`Stock${weighted ? ` (${form.unit})` : ' Qty (pieces)'}`, 'stock', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '0' })}
+            {field(`Low Stock Alert Threshold${weighted ? ` (${form.unit})` : ''}`, 'low_stock_threshold', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '5' })}
+          </>
+        )}
         {field('Expiry Date (YYYY-MM-DD, optional)', 'expiry_date', {
           keyboardType: 'number-pad',
           maxLength: 10,
@@ -736,6 +755,8 @@ const styles = StyleSheet.create({
   },
   formTitle: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary },
   formGroup: { marginBottom: Spacing.md },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  switchHint: { fontSize: FontSizes.xs, color: Colors.textSecondary },
   formLabel: { fontSize: FontSizes.sm, fontWeight: '600', color: Colors.textSecondary, marginBottom: 6 },
   formInput: {
     backgroundColor: Colors.secondary,

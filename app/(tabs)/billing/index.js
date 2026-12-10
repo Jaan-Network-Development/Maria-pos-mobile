@@ -11,7 +11,7 @@ import { productsApi, salesApi, settingsApi, customersApi, STORAGE_PARKED_CARTS 
 import { printerService } from '../../../src/services/printerService';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
 import {
-  lineNet, money, priceLabel, discountLabel, isWeighted, isLowStock, isOutOfStock,
+  lineNet, money, priceLabel, discountLabel, isWeighted, isUnlimited, isLowStock, isOutOfStock,
   expiryInfo, isExpired, round3, priceFor, caseSize, packLabel, priceTypeOf, getBusinessMode,
 } from '../../../src/utils/format';
 import ProductImage from '../../../src/components/ProductImage';
@@ -35,7 +35,7 @@ function ProductCard({ item, priceType, onPress, maxWidth }) {
   const isLow = isLowStock(item);
   const expiry = expiryInfo(item);
   const expired = expiry?.status === 'expired';
-  const stock = packLabel(item, item.stock, true);
+  const stock = isUnlimited(item) ? 'Unlimited' : packLabel(item, item.stock, true);
 
   return (
     <TouchableOpacity
@@ -307,7 +307,7 @@ export default function BillingScreen() {
       const prod = current.find((p) => p.id === i.id);
       if (!prod) { notes.push(`${i.name}: no longer exists`); return; }
       if (isExpired(prod)) { notes.push(`${i.name}: expired`); return; }
-      const qty = round3(Math.min(i.qty, prod.stock));
+      const qty = isUnlimited(prod) ? round3(i.qty) : round3(Math.min(i.qty, prod.stock));
       if (qty <= 0) { notes.push(`${i.name}: out of stock`); return; }
       if (qty < i.qty) notes.push(`${i.name}: reduced to ${packLabel(prod, qty)} (stock)`);
       restored.push({

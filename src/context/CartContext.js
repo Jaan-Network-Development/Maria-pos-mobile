@@ -1,9 +1,14 @@
 import React, { createContext, useContext, useRef, useState } from 'react';
-import { lineNet, round2, round3, itemUnits, isWeighted, priceFor, priceTypeOf } from '../utils/format';
+import {
+  lineNet, round2, round3, itemUnits, isWeighted, isUnlimited, priceFor, priceTypeOf,
+} from '../utils/format';
 
 const CartContext = createContext(null);
 
 const NO_DISCOUNT = { type: 'percent', value: 0 };
+
+// Unlimited-quantity products are never capped by stock
+const hasStockLimit = (product) => !isUnlimited(product) && typeof product.stock === 'number';
 
 // A fixed line discount can never be more than the (possibly lower, wholesale) unit price
 const capDiscount = (line) => (
@@ -24,11 +29,15 @@ export function CartProvider({ children }) {
   const addItem = (product, qty = 1) => {
     const existing = items.find((i) => i.id === product.id);
     const nextQty = round3((existing ? existing.qty : 0) + qty);
-    if (typeof product.stock === 'number' && nextQty > product.stock) return false;
+    if (hasStockLimit(product) && nextQty > product.stock) return false;
     setItems((prev) => {
       const found = prev.find((i) => i.id === product.id);
       if (found) {
-        return prev.map((i) => (i.id === product.id ? { ...i, qty: round3(i.qty + qty) } : i));
+        // Refresh the stock fields in case the product was edited while it sat in the cart
+        const { stock, unlimited_stock } = product;
+        return prev.map((i) =>
+          i.id === product.id ? { ...i, stock, unlimited_stock, qty: round3(i.qty + qty) } : i
+        );
       }
       // The product's own discount applies automatically and can be changed on the line
       return [...prev, capDiscount({
@@ -51,7 +60,7 @@ export function CartProvider({ children }) {
     if (!item) return true;
     const n = isWeighted(item) ? round3(parseFloat(qty)) : parseInt(qty, 10);
     if (!(n > 0)) { removeItem(productId); return true; }
-    const capped = typeof item.stock === 'number' ? Math.min(n, item.stock) : n;
+    const capped = hasStockLimit(item) ? Math.min(n, item.stock) : n;
     setItems((prev) => prev.map((i) => (i.id === productId ? { ...i, qty: capped } : i)));
     return capped === n;
   };

@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { Colors, FontSizes, Spacing, Radius } from '../theme/colors';
 import {
-  isWeighted, unitOf, priceLabel, lineNet, money, round3, caseSize, splitCases, packLabel,
+  isWeighted, isUnlimited, unitOf, priceLabel, lineNet, money, round3, caseSize, splitCases, packLabel,
 } from '../utils/format';
 import DiscountInput from './DiscountInput';
 
@@ -38,7 +38,7 @@ export default function LineEditor({ line, isNew, alreadyInCart = 0, onSave, onC
     discount_type: discount.type,
     discount_value: discount.value,
   });
-  const available = round3((line.stock ?? Infinity) - alreadyInCart);
+  const available = isUnlimited(line) ? Infinity : round3((line.stock ?? Infinity) - alreadyInCart);
 
   const save = () => {
     if (!(number > 0)) { Alert.alert('Quantity', `Enter the ${weighted ? 'weight' : 'quantity'}.`); return; }
@@ -72,7 +72,9 @@ export default function LineEditor({ line, isNew, alreadyInCart = 0, onSave, onC
           <Text style={styles.sub}>
             {priceLabel(line)}
             {size ? `  •  ${money(line.price * size)} / case of ${size}` : ''}
-            {typeof line.stock === 'number' ? `  •  Stock ${packLabel(line, line.stock)}` : ''}
+            {isUnlimited(line)
+              ? '  •  Unlimited'
+              : typeof line.stock === 'number' ? `  •  Stock ${packLabel(line, line.stock)}` : ''}
             {alreadyInCart > 0 ? `  •  In cart ${packLabel(line, alreadyInCart)}` : ''}
           </Text>
 
