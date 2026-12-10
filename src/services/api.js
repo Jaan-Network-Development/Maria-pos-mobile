@@ -10,7 +10,7 @@ import {
 import {
   lineNet, setBusinessMode, localDateKey, parseDateKey, money, setCurrency, round2, round3, qtyLabel,
   itemUnits, isLowStock, isOutOfStock, isExpired, expiryInfo,
-  addDays, daysLate, DEFAULT_PAYMENT_DAYS,
+  addDays, daysLate, DEFAULT_PAYMENT_DAYS, getBusinessMode, segmentOf,
 } from '../utils/format';
 import { paymentsOf, creditPortion, buildPayment } from '../utils/payments';
 import { deleteProductImage, installBundledImage } from '../utils/productImages';
@@ -118,7 +118,10 @@ export const cleanAreas = (list) => {
 
 export const settingsApi = {
   get: async () => {
-    const settings = { ...DEFAULT_SETTINGS, ...(await getStored(KEYS.settings, {})) };
+    const stored = await getStored(KEYS.settings, {});
+    // Builds from before the merge saved the mode as business_type
+    if (!stored.business_mode && stored.business_type) stored.business_mode = stored.business_type;
+    const settings = { ...DEFAULT_SETTINGS, ...stored };
     settings.business_mode = settings.business_mode === 'distributor' ? 'distributor' : 'retail';
     settings.areas = cleanAreas(settings.areas);
     setCurrency(settings.currency); // keep amount formatting in sync everywhere
@@ -316,6 +319,73 @@ export const productsApi = {
     return items[idx];
   },
 
+  // Bulk import from CSV rows (see utils/productCsv). Rows are matched to existing products by
+  // barcode, or by name when the row has no barcode (same as the desktop app).
+  // mode 'skip' keeps existing products, 'update' overwrites them with the row's filled-in cells.
+  // dryRun only works out what would happen, for the preview. Everything is saved in one write.
+  importRows: async (rows, { mode = 'skip', dryRun = false } = {}) => {
+    const items = await getStored(KEYS.products);
+    const log = await getStored(KEYS.stockLog);
+    const now = new Date().toISOString();
+    const lower = (s) => (s || '').trim().toLowerCase();
+    const seenBarcodes = new Map(); // barcode -> first row line in this file
+    const results = [];
+    const counts = { created: 0, updated: 0, skipped: 0, failed: 0 };
+    const fail = (row, error) => { counts.failed += 1; results.push({ line: row.line, name: row.name, status: 'error', error }); };
+
+    for (const row of rows) {
+      if (row.error) { fail(row, row.error); continue; }
+      const data = row.data;
+      const barcode = (data.barcode || '').trim();
+      if (barcode) {
+        if (seenBarcodes.has(barcode)) { fail(row, `Same barcode as row ${seenBarcodes.get(barcode)}.`); continue; }
+        seenBarcodes.set(barcode, row.line);
+      }
+      const existing = barcode
+        ? items.find((p) => (p.barcode || '').trim() === barcode)
+        : items.find((p) => !(p.barcode || '').trim() && lower(p.name) === lower(data.name));
+
+      if (existing && mode === 'skip') {
+        counts.skipped += 1;
+        results.push({ line: row.line, name: row.name, status: 'skip' });
+        continue;
+      }
+      try {
+        if (existing) {
+          const idx = items.indexOf(existing);
+          const next = { ...cleanProduct({ ...existing, ...data }), id: existing.id };
+          if (next.stock !== existing.stock) {
+            log.unshift({
+              id: uid('sl'), product_id: existing.id, product_name: next.name,
+              delta: round3(next.stock - existing.stock), stock_after: next.stock, reason: 'CSV import', at: now,
+            });
+          }
+          items[idx] = next;
+          counts.updated += 1;
+          results.push({ line: row.line, name: row.name, status: 'update' });
+        } else {
+          const created = { ...cleanProduct(data), id: uid('prod') };
+          items.unshift(created);
+          if (created.stock > 0) {
+            log.unshift({
+              id: uid('sl'), product_id: created.id, product_name: created.name,
+              delta: created.stock, stock_after: created.stock, reason: 'Opening stock (CSV import)', at: now,
+            });
+          }
+          counts.created += 1;
+          results.push({ line: row.line, name: row.name, status: 'new' });
+        }
+      } catch (e) {
+        fail(row, e.message);
+      }
+    }
+
+    if (!dryRun && counts.created + counts.updated > 0) {
+      await multiSave([[KEYS.products, items], [KEYS.stockLog, log]]);
+    }
+    return { ...counts, results };
+  },
+
   remove: async (id) => {
     const all = await getStored(KEYS.products);
     await saveStored(KEYS.products, all.filter((p) => p.id !== id));
@@ -363,10 +433,24 @@ export const productsApi = {
 // ── Customers (shops) ──
 const text = (v) => (v || '').trim();
 
-// Validates and normalises the editable fields of a customer
-const cleanCustomer = (data) => {
+// Validates and normalises the editable fields of a customer. Retail customers keep only
+// name, phone and address: no credit limit, payment terms or wholesale prices.
+const cleanCustomer = (data, segment) => {
   const name = text(data.name);
-  if (!name) throw new Error('Shop / customer name is required.');
+  if (!name) throw new Error(segment === 'distributor' ? 'Shop name is required.' : 'Customer name is required.');
+  if (segment !== 'distributor') {
+    return {
+      name,
+      contact_name: '',
+      phone: text(data.phone),
+      address: text(data.address),
+      area: '',
+      notes: text(data.notes),
+      price_type: 'retail',
+      payment_days: null,
+      credit_limit: null,
+    };
+  }
   const creditLimit = data.credit_limit === '' || data.credit_limit === undefined ? 10000 : num(data.credit_limit);
   if (creditLimit < 0) throw new Error('Credit limit cannot be negative.');
   const days = data.payment_days === '' || data.payment_days === undefined
@@ -386,9 +470,11 @@ const cleanCustomer = (data) => {
   };
 };
 
-// Pays an amount towards a customer's oldest unpaid credit bills first (changes bills in place)
+// Pays an amount towards a customer's oldest unpaid credit bills first (changes bills in place).
+// Returns what went to each bill: [{ receipt_no, amount, remaining }]
 const applyToOldestBills = (bills, customerId, amount) => {
   let left = amount;
+  const applied = [];
   bills
     .filter((b) => b.customer_id === customerId && b.remaining_amount > 0)
     .sort((a, b) => new Date(a.date) - new Date(b.date))
@@ -399,12 +485,16 @@ const applyToOldestBills = (bills, customerId, amount) => {
       bill.remaining_amount = round2(bill.remaining_amount - applyNow);
       bill.status = bill.remaining_amount <= 0.01 ? 'paid' : 'partial';
       left = round2(left - applyNow);
+      applied.push({ receipt_no: bill.receipt_no, amount: round2(applyNow), remaining: bill.remaining_amount });
     });
+  return applied;
 };
 
 export const customersApi = {
-  list: async (search = '') => {
+  // segment 'retail' | 'distributor' lists only that kind of customer; omit it for everyone
+  list: async (search = '', segment = '') => {
     let list = await getStored(KEYS.customers);
+    if (segment) list = list.filter((c) => segmentOf(c) === segment);
     if (search && search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter((c) => [c.name, c.contact_name, c.area, c.phone]
@@ -420,8 +510,11 @@ export const customersApi = {
 
   create: async (data) => {
     const list = await getStored(KEYS.customers);
+    // New customers join the list of the current business type
+    const segment = data.segment === 'distributor' || data.segment === 'retail' ? data.segment : getBusinessMode();
     const newCust = {
-      ...cleanCustomer(data),
+      ...cleanCustomer(data, segment),
+      segment,
       id: uid('cust'),
       created_at: new Date().toISOString(),
       credit_balance: 0,
@@ -437,7 +530,8 @@ export const customersApi = {
     const idx = list.findIndex((c) => c.id === id);
     if (idx === -1) return null;
     // Only the editable fields change; balances and totals are kept
-    list[idx] = { ...list[idx], ...cleanCustomer({ ...list[idx], ...data }) };
+    const segment = segmentOf(list[idx]);
+    list[idx] = { ...list[idx], ...cleanCustomer({ ...list[idx], ...data }, segment), segment };
     await saveStored(KEYS.customers, list);
     return list[idx];
   },
@@ -460,7 +554,9 @@ export const customersApi = {
     const [customers, bills] = await Promise.all([getStored(KEYS.customers), getStored(KEYS.creditBills)]);
     const byId = {};
     bills.forEach((b) => {
-      const late = daysLate(b, customers.find((c) => c.id === b.customer_id), now);
+      const cust = customers.find((c) => c.id === b.customer_id);
+      if (cust && segmentOf(cust) !== 'distributor') return; // retail customers have no due dates
+      const late = daysLate(b, cust, now);
       if (!late) return;
       const s = byId[b.customer_id] || (byId[b.customer_id] = { amount: 0, count: 0, days: 0 });
       s.amount = round2(s.amount + b.remaining_amount);
@@ -476,8 +572,14 @@ export const customersApi = {
     return bills.filter((b) => b.customer_id === customerId);
   },
 
+  // Payments the customer made towards their credit, newest first
+  getRepayments: async (customerId) => {
+    const repayments = await getStored(KEYS.repayments);
+    return repayments.filter((r) => r.customer_id === customerId);
+  },
+
   recordRepayment: async ({
-    customerId, amount, paymentMethod = 'Cash', reference = '', notes = '',
+    customerId, amount, paymentMethod = 'Cash', reference = '', notes = '', cashier = '',
   }) => {
     const customers = await getStored(KEYS.customers);
     const bills = await getStored(KEYS.creditBills);
@@ -494,19 +596,26 @@ export const customersApi = {
 
     customers[custIdx].credit_balance = Math.max(0, round2(balance - payAmount));
 
-    applyToOldestBills(bills, customerId, payAmount);
+    const applied = applyToOldestBills(bills, customerId, payAmount);
 
     const repaymentId = uid('pay');
-    repayments.unshift({
+    // Everything the payment receipt needs, so it can be printed again later
+    const repayment = {
       id: repaymentId,
+      receipt_no: `PAY-${Date.now().toString().slice(-6)}`,
       customer_id: customerId,
       customer_name: customers[custIdx].name,
-      amount: payAmount,
+      amount: round2(payAmount),
       method: paymentMethod,
       reference: reference.trim(),
       notes,
+      cashier,
+      balance_before: round2(balance),
+      balance_after: customers[custIdx].credit_balance,
+      applied,
       at: new Date().toISOString(),
-    });
+    };
+    repayments.unshift(repayment);
 
     await multiSave([
       [KEYS.customers, customers],
@@ -514,7 +623,9 @@ export const customersApi = {
       [KEYS.repayments, repayments],
     ]);
 
-    return { success: true, updated_balance: customers[custIdx].credit_balance, repayment_id: repaymentId };
+    return {
+      success: true, updated_balance: customers[custIdx].credit_balance, repayment_id: repaymentId, repayment,
+    };
   },
 };
 
@@ -579,6 +690,7 @@ export const salesApi = {
 
     if (cIdx !== -1) {
       customers[cIdx].total_spent = (customers[cIdx].total_spent || 0) + data.total;
+      saleRecord.previous_balance = round2(customers[cIdx].credit_balance || 0);
       if (credit > 0) {
         customers[cIdx].credit_balance = round2((customers[cIdx].credit_balance || 0) + credit);
         bills.unshift({
@@ -588,16 +700,20 @@ export const salesApi = {
           sale_id: saleId,
           receipt_no: receiptNo,
           date: saleRecord.created_at,
-          payment_days: customers[cIdx].payment_days ?? DEFAULT_PAYMENT_DAYS,
-          due_date: localDateKey(addDays(
-            saleRecord.created_at, customers[cIdx].payment_days ?? DEFAULT_PAYMENT_DAYS
-          )),
+          // Only shops have payment terms, so only their bills get a due date
+          ...(segmentOf(customers[cIdx]) === 'distributor' ? {
+            payment_days: customers[cIdx].payment_days ?? DEFAULT_PAYMENT_DAYS,
+            due_date: localDateKey(addDays(
+              saleRecord.created_at, customers[cIdx].payment_days ?? DEFAULT_PAYMENT_DAYS
+            )),
+          } : {}),
           total_amount: credit,
           paid_amount: 0,
           remaining_amount: credit,
           status: 'pending',
         });
       }
+      saleRecord.balance_after = round2(customers[cIdx].credit_balance || 0);
     }
 
     await multiSave([
@@ -795,6 +911,83 @@ const creditByArea = (customers) => {
 };
 
 export const reportsApi = {
+  // Customer-wise sales for the period, for one customer list ('retail' | 'distributor').
+  // Sales are net of returns. Walk-in sales are added up separately.
+  customers: async (range = 'Today', from = '', to = '', segment = 'retail', now = new Date()) => {
+    const { start, end } = rangeBounds(range, from, to);
+    const inRange = (iso) => {
+      const t = new Date(iso).getTime();
+      return t >= start.getTime() && t < end.getTime();
+    };
+    const [sales, customers, bills, repayments] = await Promise.all([
+      getStored(KEYS.sales), getStored(KEYS.customers), getStored(KEYS.creditBills), getStored(KEYS.repayments),
+    ]);
+    const byId = Object.fromEntries(customers.map((c) => [c.id, c]));
+    const rows = {};
+    const rowFor = (id, name) => {
+      if (!rows[id]) {
+        const c = byId[id];
+        rows[id] = {
+          id, name: c?.name || name || 'Deleted customer', area: c?.area || '', bills: 0, sales: 0, credit: 0,
+          received: 0, balance: c?.credit_balance || 0, overdue: 0, last_at: null, sales_list: [],
+        };
+      }
+      return rows[id];
+    };
+    const walkIn = { bills: 0, sales: 0 };
+
+    sales.forEach((s) => {
+      if (!s.created_at || !inRange(s.created_at)) return;
+      const net = round2((s.total || 0) - (s.refunded_amount || 0));
+      const cust = s.customer_id ? byId[s.customer_id] : null;
+      if (!s.customer_id) { walkIn.bills += 1; walkIn.sales = round2(walkIn.sales + net); return; }
+      if (cust && segmentOf(cust) !== segment) return;
+      const r = rowFor(s.customer_id, s.customer_name);
+      r.bills += 1;
+      r.sales = round2(r.sales + net);
+      r.credit = round2(r.credit + creditPortion(s));
+      if (!r.last_at || s.created_at > r.last_at) r.last_at = s.created_at;
+      r.sales_list.push({
+        id: s.id, receipt_no: s.receipt_no, at: s.created_at, total: net,
+        refunded: s.refunded_amount || 0, credit: creditPortion(s), method: s.payment_method || 'Cash',
+      });
+    });
+
+    // Money collected from customers in the period (a 'Return' is not money received)
+    repayments.forEach((p) => {
+      if (!inRange(p.at) || p.method === 'Return') return;
+      const cust = byId[p.customer_id];
+      if (cust && segmentOf(cust) !== segment) return;
+      if (!cust && !rows[p.customer_id]) return;
+      const r = rowFor(p.customer_id, p.customer_name);
+      r.received = round2(r.received + p.amount);
+    });
+
+    const list = Object.values(rows);
+    if (segment === 'distributor') {
+      list.forEach((r) => {
+        r.overdue = round2(bills
+          .filter((b) => b.customer_id === r.id)
+          .reduce((t, b) => t + (daysLate(b, byId[r.id], now) ? b.remaining_amount : 0), 0));
+      });
+    }
+    list.forEach((r) => r.sales_list.sort((a, b) => (a.at < b.at ? 1 : -1)));
+    list.sort((a, b) => b.sales - a.sales || b.received - a.received);
+
+    const sum = (key) => round2(list.reduce((t, r) => t + r[key], 0));
+    return {
+      rows: list,
+      walk_in: walkIn,
+      totals: {
+        customers: list.length, bills: list.reduce((t, r) => t + r.bills, 0),
+        sales: sum('sales'), credit: sum('credit'), received: sum('received'),
+        balance: round2(customers.filter((c) => segmentOf(c) === segment)
+          .reduce((t, c) => t + (c.credit_balance || 0), 0)),
+        overdue: sum('overdue'),
+      },
+    };
+  },
+
   summary: async (range = 'Today', from = '', to = '') => {
     const { start, end } = rangeBounds(range, from, to);
     const sales = await getStored(KEYS.sales);

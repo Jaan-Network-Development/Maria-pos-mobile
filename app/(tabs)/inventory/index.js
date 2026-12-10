@@ -18,6 +18,8 @@ import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context';
 import Screen from '../../../src/components/Screen';
 import AppHeader from '../../../src/components/AppHeader';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
+import CsvImportModal from '../../../src/components/CsvImportModal';
+import { useBusinessMode } from '../../../src/utils/useBusinessMode';
 import Icon from '../../../src/components/Icon';
 import { useResponsive } from '../../../src/utils/responsive';
 
@@ -68,7 +70,7 @@ function ProductRow({ item, onEdit, onDelete, onAdjust, isGrid }) {
       </View>
       <View style={styles.rowRight}>
         <Text style={styles.rowPrice}>{priceLabel(item)}</Text>
-        {hasWholesale(item) && (
+        {isDistributor() && hasWholesale(item) && (
           <Text style={styles.rowWholesale}>W: {priceLabel(priceFor(item, 'wholesale'))}</Text>
         )}
         <StockBadge item={item} />
@@ -174,6 +176,7 @@ const formatDate = (text) => {
 };
 
 function ProductForm({ product, categories, onSave, onClose }) {
+  const distributor = useBusinessMode() === 'distributor';
   const [form, setForm] = useState({
     name: product?.name || '',
     sku: product?.sku || '',
@@ -365,7 +368,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
           )}
         </View>
         {field(`Selling Price (${getCurrency()})${per} *`, 'price', { keyboardType: 'decimal-pad', placeholder: '0.00' })}
-        {isDistributor() && field(`Wholesale Price (${getCurrency()})${per}`, 'wholesale_price', { keyboardType: 'decimal-pad', placeholder: 'Leave empty to use selling price' })}
+        {distributor && field(`Wholesale Price (${getCurrency()})${per}`, 'wholesale_price', { keyboardType: 'decimal-pad', placeholder: 'Leave empty to use selling price' })}
         {field(`Cost Price (${getCurrency()})${per}`, 'cost', { keyboardType: 'decimal-pad', placeholder: '0.00' })}
         <View style={styles.formGroup}>
           <Text style={styles.formLabel}>
@@ -377,7 +380,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
             onChange={({ type, value }) => setForm((p) => ({ ...p, discount_type: type, discount_value: value }))}
           />
         </View>
-        {isDistributor() && !weighted && field('Pieces per Case', 'case_size', { keyboardType: 'number-pad', placeholder: 'e.g. 24 (leave empty if not sold in cases)' })}
+        {distributor && !weighted && field('Pieces per Case', 'case_size', { keyboardType: 'number-pad', placeholder: 'e.g. 24 (leave empty if not sold in cases)' })}
         {field(`Stock${weighted ? ` (${form.unit})` : ' Qty (pieces)'}`, 'stock', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '0' })}
         {field(`Low Stock Alert Threshold${weighted ? ` (${form.unit})` : ''}`, 'low_stock_threshold', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '5' })}
         {field('Expiry Date (YYYY-MM-DD, optional)', 'expiry_date', {
@@ -399,6 +402,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
 }
 
 export default function InventoryScreen() {
+  const businessMode = useBusinessMode(); // rows show wholesale prices and cases only for distributors
   const { isWide } = useResponsive();
   const numColumns = isWide ? 2 : 1;
   const [allProducts, setAllProducts] = useState([]);
@@ -407,6 +411,7 @@ export default function InventoryScreen() {
   const [loading, setLoading] = useState(true);
   const [formProduct, setFormProduct] = useState(null); // null = closed, {} = new, {...} = edit
   const [formVisible, setFormVisible] = useState(false);
+  const [importVisible, setImportVisible] = useState(false);
   const [adjustProduct, setAdjustProduct] = useState(null);
   const [stockFilter, setStockFilter] = useState('all'); // 'all' | 'low' | 'out' | 'expiry'
 
@@ -482,10 +487,16 @@ export default function InventoryScreen() {
         icon="cube-outline"
         title="Inventory"
         right={
-          <TouchableOpacity style={styles.addBtn} onPress={openAdd}>
-            <Icon name="add" size={16} color={Colors.textOnAccent} />
-            <Text style={styles.addBtnText}>Add</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+            <TouchableOpacity style={styles.importBtn} onPress={() => setImportVisible(true)}>
+              <Icon name="cloud-upload-outline" size={16} color={Colors.accent} />
+              <Text style={styles.importBtnText}>Import</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.addBtn} onPress={openAdd}>
+              <Icon name="add" size={16} color={Colors.textOnAccent} />
+              <Text style={styles.addBtnText}>Add</Text>
+            </TouchableOpacity>
+          </View>
         }
       />
 
@@ -554,6 +565,7 @@ export default function InventoryScreen() {
           keyExtractor={(item) => String(item.id)}
           numColumns={numColumns}
           key={`inv-${numColumns}`}
+          extraData={businessMode}
           columnWrapperStyle={numColumns > 1 ? { paddingHorizontal: Spacing.md, gap: Spacing.sm } : undefined}
           renderItem={({ item }) => (
             <ProductRow item={item} isGrid={numColumns > 1} onEdit={openEdit} onDelete={handleDelete} onAdjust={setAdjustProduct} />
@@ -573,6 +585,12 @@ export default function InventoryScreen() {
           onDone={() => { setAdjustProduct(null); fetchProducts(); }}
         />
       )}
+
+      <CsvImportModal
+        visible={importVisible}
+        onClose={() => setImportVisible(false)}
+        onImported={() => { setImportVisible(false); fetchProducts(); }}
+      />
 
       {/* Product Form Modal */}
       <Modal visible={formVisible} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => setFormVisible(false)}>
@@ -612,6 +630,11 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   addBtnText: { color: Colors.textOnAccent, fontWeight: '700', fontSize: FontSizes.xs },
+  importBtn: {
+    borderWidth: 1.5, borderColor: Colors.accent, borderRadius: Radius.full,
+    paddingHorizontal: Spacing.md, paddingVertical: 6, flexDirection: 'row', alignItems: 'center', gap: 4,
+  },
+  importBtnText: { color: Colors.accent, fontWeight: '700', fontSize: FontSizes.xs },
 
   summaryRow: { flexDirection: 'row', gap: Spacing.sm, padding: Spacing.md },
   summaryCard: {
