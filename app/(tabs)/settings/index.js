@@ -328,7 +328,7 @@ export default function SettingsScreen() {
               })}
             </View>
             <Text style={styles.hint}>
-              Distributor adds cases, wholesale prices, credit limits, payment terms and area tracking.
+              Distributor adds cases, credit limits, payment terms and area tracking. Wholesale prices work in both modes.
               Switching never deletes data; hidden details are kept.
             </Text>
 
