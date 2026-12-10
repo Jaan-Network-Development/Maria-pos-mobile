@@ -7,7 +7,7 @@ import {
 import { productsApi } from '../../../src/services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import {
-  money, getCurrency, WEIGHT_UNITS, hasWholesale, priceFor, packLabel, isDistributor, isWeighted, unitOf, priceLabel, discountLabel,
+  money, getCurrency, WEIGHT_UNITS, hasWholesale, priceFor, packLabel, isWeighted, unitOf, priceLabel, discountLabel,
   isUnlimited, isLowStock, isOutOfStock, expiryInfo,
 } from '../../../src/utils/format';
 import { pickProductImage, deleteProductImage } from '../../../src/utils/productImages';
@@ -73,7 +73,7 @@ function ProductRow({ item, onEdit, onDelete, onAdjust, isGrid }) {
       </View>
       <View style={styles.rowRight}>
         <Text style={styles.rowPrice}>{priceLabel(item)}</Text>
-        {isDistributor() && hasWholesale(item) && (
+        {hasWholesale(item) && (
           <Text style={styles.rowWholesale}>W: {priceLabel(priceFor(item, 'wholesale'))}</Text>
         )}
         <StockBadge item={item} />
@@ -372,7 +372,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
           )}
         </View>
         {field(`Selling Price (${getCurrency()})${per} *`, 'price', { keyboardType: 'decimal-pad', placeholder: '0.00' })}
-        {distributor && field(`Wholesale Price (${getCurrency()})${per}`, 'wholesale_price', { keyboardType: 'decimal-pad', placeholder: 'Leave empty to use selling price' })}
+        {field(`Wholesale Price (${getCurrency()})${per}`, 'wholesale_price', { keyboardType: 'decimal-pad', placeholder: 'Leave empty to use selling price' })}
         {field(`Cost Price (${getCurrency()})${per}`, 'cost', { keyboardType: 'decimal-pad', placeholder: '0.00' })}
         <View style={styles.formGroup}>
           <Text style={styles.formLabel}>
