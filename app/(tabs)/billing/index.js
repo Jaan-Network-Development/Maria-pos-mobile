@@ -12,7 +12,7 @@ import { printerService } from '../../../src/services/printerService';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
 import {
   lineNet, money, priceLabel, discountLabel, isWeighted, isLowStock, isOutOfStock,
-  expiryInfo, isExpired, round3, priceFor, caseSize, packLabel,
+  expiryInfo, isExpired, round3, priceFor, caseSize, packLabel, priceTypeOf, getBusinessMode, isDistributor,
 } from '../../../src/utils/format';
 import { paymentLabel } from '../../../src/utils/payments';
 import ProductImage from '../../../src/components/ProductImage';
@@ -125,7 +125,8 @@ export default function BillingScreen() {
   const { user } = useAuth();
   const { items, addItem, removeItem, updateQty, updateLineDiscount, clearCart,
     subtotal, discountAmount, total, itemCount, discount, setDiscount, loadItems,
-    customer, setCustomer, priceType } = useCart();
+    customer, setCustomer, repriceCart } = useCart();
+  const priceType = priceTypeOf(customer); // wholesale prices apply only in distributor mode
   const [pickingCustomer, setPickingCustomer] = useState(false);
 
   const [products, setProducts] = useState([]);
@@ -183,10 +184,16 @@ export default function BillingScreen() {
     return () => clearTimeout(t);
   }, [search]);
 
+  const lastMode = useRef(null);
   useFocusEffect(
     useCallback(() => {
       fetchProducts(query);
       loadParkedCarts();
+      // The business mode may have been changed in Settings: price the cart for the new mode
+      if (lastMode.current !== getBusinessMode()) {
+        if (lastMode.current) repriceCart();
+        lastMode.current = getBusinessMode();
+      }
     }, [query, fetchProducts])
   );
 
@@ -330,7 +337,7 @@ export default function BillingScreen() {
         Alert.alert('Customer Removed', `${customer.name} no longer exists. The bill is now for a walk-in customer.`);
         return;
       }
-      if (fresh.price_type !== customer.price_type) {
+      if (priceTypeOf(fresh) !== priceTypeOf(customer)) {
         setCustomer(fresh);
         Alert.alert('Prices Updated', `${fresh.name}'s price type changed, so the cart prices were updated. Check the total and checkout again.`);
         return;
@@ -422,7 +429,7 @@ export default function BillingScreen() {
     setPickingCustomer(false);
     const before = priceType;
     setCustomer(c);
-    const after = c?.price_type === 'wholesale' ? 'wholesale' : 'retail';
+    const after = priceTypeOf(c);
     if (items.length > 0 && before !== after) {
       Alert.alert('Prices Updated', `The cart now uses ${after} prices.`);
     }
@@ -433,7 +440,7 @@ export default function BillingScreen() {
       <Icon name="storefront-outline" size={20} color={Colors.accent} />
       <View style={{ flex: 1, marginLeft: Spacing.sm }}>
         <Text style={styles.customerSelectLabel}>
-          CUSTOMER • {priceType === 'wholesale' ? 'WHOLESALE' : 'RETAIL'} PRICES
+          {isDistributor() ? `CUSTOMER • ${priceType === 'wholesale' ? 'WHOLESALE' : 'RETAIL'} PRICES` : 'CUSTOMER'}
         </Text>
         <Text style={styles.customerSelectName} numberOfLines={1}>{customer ? customer.name : 'Walk-in'}</Text>
         {customer?.credit_balance > 0.009 && (

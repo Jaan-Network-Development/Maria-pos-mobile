@@ -3,9 +3,9 @@ import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert,
   KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { customersApi } from '../services/api';
+import { customersApi, settingsApi, NO_AREA } from '../services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../theme/colors';
-import { money, getCurrency, PRICE_TYPES, dueDateKey, daysLate, round2 } from '../utils/format';
+import { money, getCurrency, PRICE_TYPES, dueDateKey, daysLate, round2, isDistributor, priceTypeOf } from '../utils/format';
 import { createStatementPdf, sharePdf } from '../utils/pdfReport';
 import { REPAYMENT_METHODS } from '../utils/payments';
 import Icon from './Icon';
@@ -41,7 +41,7 @@ function Chips({ options, value, onChange }) {
   );
 }
 
-const isWholesale = (c) => c?.price_type === 'wholesale';
+const isWholesale = (c) => priceTypeOf(c) === 'wholesale';
 const lateText = (days) => `${days} day${days === 1 ? '' : 's'} late`;
 
 const LIST_FILTERS = [
@@ -115,15 +115,19 @@ function CustomerDetail({ customer, onChanged, onEdit }) {
         </TouchableOpacity>
       </View>
       <View style={[styles.chips, { marginTop: Spacing.sm }]}>
-        <Text style={[styles.tag, isWholesale(customer) && styles.tagWholesale]}>
-          {isWholesale(customer) ? 'Wholesale' : 'Retail'}
-        </Text>
-        {!!customer.area && <Text style={styles.tag}>{customer.area}</Text>}
-        <Text style={styles.tag}>Pays in {customer.payment_days ?? 30} days</Text>
+        {isDistributor() && (
+          <>
+            <Text style={[styles.tag, isWholesale(customer) && styles.tagWholesale]}>
+              {isWholesale(customer) ? 'Wholesale' : 'Retail'}
+            </Text>
+            {!!customer.area && <Text style={styles.tag}>{customer.area}</Text>}
+            <Text style={styles.tag}>Pays in {customer.payment_days ?? 30} days</Text>
+          </>
+        )}
       </View>
       <Text style={styles.balance}>Owes {money(owed)}</Text>
-      {overdue > 0 && <Text style={styles.overdue}>Overdue {money(overdue)}</Text>}
-      <Text style={styles.sub}>Available credit {money(available(customer))}</Text>
+      {isDistributor() && overdue > 0 && <Text style={styles.overdue}>Overdue {money(overdue)}</Text>}
+      {isDistributor() && <Text style={styles.sub}>Available credit {money(available(customer))}</Text>}
       <TouchableOpacity style={[styles.statementBtn, busy && { opacity: 0.5 }]} onPress={shareStatement} disabled={busy}>
         <Icon name="share-social-outline" size={18} color={Colors.accent} />
         <Text style={styles.editBtnText}>Share Statement (PDF)</Text>
@@ -177,6 +181,8 @@ function CustomerDetail({ customer, onChanged, onEdit }) {
 
 // Add a new customer (no customer given) or edit an existing one
 function CustomerForm({ customer, initialName = '', onSaved }) {
+  const [areas, setAreas] = useState([]);
+  useEffect(() => { settingsApi.get().then((s) => setAreas(s.areas)).catch(() => {}); }, []);
   const [form, setForm] = useState({
     name: customer?.name ?? initialName,
     contact_name: customer?.contact_name || '',
@@ -209,13 +215,28 @@ function CustomerForm({ customer, initialName = '', onSaved }) {
       <Field label="Owner / Contact Person" value={form.contact_name} onChangeText={set('contact_name')} />
       <Field label="Phone" value={form.phone} onChangeText={set('phone')} keyboardType="phone-pad" />
       <Field label="Address" value={form.address} onChangeText={set('address')} multiline />
-      <Field label="Area / Route" value={form.area} onChangeText={set('area')} placeholder="e.g. Kandy Town" />
-      <Text style={styles.label}>Price Type</Text>
-      <Chips options={PRICE_TYPES} value={form.price_type} onChange={set('price_type')} />
-      <Field label="Payment Days (credit bills due after)" value={form.payment_days}
-        onChangeText={set('payment_days')} keyboardType="number-pad" placeholder="30" />
-      <Field label={`Credit Limit (${getCurrency()})`} value={form.credit_limit}
-        onChangeText={set('credit_limit')} keyboardType="decimal-pad" />
+      {isDistributor() && (
+        <>
+          <Text style={styles.label}>Area / Route</Text>
+          {areas.length > 0 || form.area ? (
+            <Chips
+              options={[{ key: '', label: 'None' }, ...[...new Set([...areas, form.area].filter(Boolean))].map((a) => ({ key: a, label: a }))]}
+              value={form.area}
+              onChange={set('area')}
+            />
+          ) : (
+            <Text style={[styles.sub, { marginBottom: Spacing.sm }]}>
+              No areas yet. Add them in Settings > Business Mode.
+            </Text>
+          )}
+          <Text style={styles.label}>Price Type</Text>
+          <Chips options={PRICE_TYPES} value={form.price_type} onChange={set('price_type')} />
+          <Field label="Payment Days (credit bills due after)" value={form.payment_days}
+            onChangeText={set('payment_days')} keyboardType="number-pad" placeholder="30" />
+          <Field label={`Credit Limit (${getCurrency()})`} value={form.credit_limit}
+            onChangeText={set('credit_limit')} keyboardType="decimal-pad" />
+        </>
+      )}
       <Button title={customer ? 'Save Changes' : 'Save Customer'} onPress={save} disabled={busy} />
     </ScrollView>
   );
@@ -229,6 +250,7 @@ export default function CustomersPanel({ onSelect, onClose }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(false);
   const [filter, setFilter] = useState('all');
+  const [areaFilter, setAreaFilter] = useState('all');
   const [overdueById, setOverdueById] = useState({});
 
   const load = useCallback(async () => {
@@ -251,9 +273,21 @@ export default function CustomersPanel({ onSelect, onClose }) {
   const owedTotal = customers.reduce((s, c) => s + (c.credit_balance || 0), 0);
   const overdueTotal = customers.reduce((s, c) => s + (overdueById[c.id]?.amount || 0), 0);
   // Overdue: most days late first, so the rep knows who to visit
-  const shown = filter === 'overdue'
+  const distributor = isDistributor();
+  const byStatus = filter === 'overdue' && distributor
     ? customers.filter((c) => overdueById[c.id]).sort((a, b) => overdueById[b.id].days - overdueById[a.id].days)
     : filter === 'owes' ? customers.filter((c) => (c.credit_balance || 0) > 0.009) : customers;
+  // Area filter (distributors): the areas in use, plus customers without one
+  const areaNames = [...new Set(customers.map((c) => (c.area || '').trim()).filter(Boolean))].sort();
+  const hasNoArea = customers.some((c) => !(c.area || '').trim());
+  const areaOptions = [
+    { key: 'all', label: 'All areas' },
+    ...areaNames.map((a) => ({ key: a, label: a })),
+    ...(hasNoArea && areaNames.length ? [{ key: NO_AREA, label: NO_AREA }] : []),
+  ];
+  const shown = distributor && areaFilter !== 'all'
+    ? byStatus.filter((c) => ((c.area || '').trim() || NO_AREA) === areaFilter)
+    : byStatus;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -294,11 +328,14 @@ export default function CustomersPanel({ onSelect, onClose }) {
             placeholder="Search shop, owner, area or phone..." placeholderTextColor={Colors.textDisabled} />
           {!onSelect && (
             <>
-              <Chips options={LIST_FILTERS} value={filter} onChange={setFilter} />
+              <Chips options={distributor ? LIST_FILTERS : LIST_FILTERS.filter((f) => f.key !== 'overdue')} value={filter} onChange={setFilter} />
+              {distributor && areaOptions.length > 1 && (
+                <Chips options={areaOptions} value={areaFilter} onChange={setAreaFilter} />
+              )}
               {!search && (
                 <Text style={styles.sub}>
                   Total outstanding: {money(owedTotal)}
-                  {overdueTotal > 0 ? <Text style={styles.lateText}>  •  Overdue: {money(overdueTotal)}</Text> : null}
+                  {distributor && overdueTotal > 0 ? <Text style={styles.lateText}>  •  Overdue: {money(overdueTotal)}</Text> : null}
                 </Text>
               )}
             </>
@@ -315,9 +352,9 @@ export default function CustomersPanel({ onSelect, onClose }) {
               <View style={{ flex: 1 }}>
                 <Text style={styles.billNo}>{c.name}</Text>
                 <Text style={styles.sub}>
-                  {[isWholesale(c) && 'Wholesale', c.area, c.phone].filter(Boolean).join(' • ') || 'No phone'}
+                  {[isWholesale(c) && 'Wholesale', distributor && c.area, c.phone].filter(Boolean).join(' • ') || 'No phone'}
                 </Text>
-                {overdueById[c.id] ? (
+                {!distributor ? null : overdueById[c.id] ? (
                   <Text style={[styles.sub, styles.lateText]}>
                     Overdue {money(overdueById[c.id].amount)} • {lateText(overdueById[c.id].days)}
                   </Text>

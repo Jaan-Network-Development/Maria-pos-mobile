@@ -1,5 +1,5 @@
 // Payment methods and the rules for single and split payments.
-import { money, round2, parseDateKey } from './format';
+import { money, round2, parseDateKey, isDistributor } from './format';
 
 export const PAYMENT_METHODS = [
   { key: 'Cash', label: 'Cash', icon: 'cash-outline' },
@@ -71,9 +71,12 @@ export function buildPayment(rows, total, { customer } = {}) {
   const credit = sum(parsed.filter((r) => r.method === 'Credit'));
   if (credit > 0) {
     if (!customer) return { error: 'Select a customer for the credit amount.' };
-    const available = round2((customer.credit_limit || 0) - (customer.credit_balance || 0));
-    if (credit > available + 0.001) {
-      return { error: `Exceeds available credit (${money(Math.max(0, available))}).` };
+    // Credit limits are a distributor feature; a retail shop can sell on credit without one
+    if (isDistributor()) {
+      const available = round2((customer.credit_limit || 0) - (customer.credit_balance || 0));
+      if (credit > available + 0.001) {
+        return { error: `Exceeds available credit (${money(Math.max(0, available))}).` };
+      }
     }
   }
 

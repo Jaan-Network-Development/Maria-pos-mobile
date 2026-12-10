@@ -5,7 +5,8 @@ import {
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../../../src/context/AuthContext';
-import { authApi, dataApi, settingsApi } from '../../../src/services/api';
+import { authApi, dataApi, settingsApi, cleanAreas } from '../../../src/services/api';
+import { BUSINESS_MODES } from '../../../src/utils/format';
 import { printerService } from '../../../src/services/printerService';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
@@ -42,7 +43,7 @@ export default function SettingsScreen() {
   const { user, logout } = useAuth();
 
   // Store details
-  const [store, setStore] = useState({ store_name: '', address: '', phone: '', footer: '', auto_print: true, currency: 'Rs.', orientation: 'auto' });
+  const [store, setStore] = useState({ store_name: '', address: '', phone: '', footer: '', auto_print: true, currency: 'Rs.', orientation: 'auto', business_mode: 'retail', areas: [] });
   const [savingStore, setSavingStore] = useState(false);
 
   // Printer
@@ -53,6 +54,11 @@ export default function SettingsScreen() {
   const [pinOpen, setPinOpen] = useState(false);
   const [oldPin, setOldPin] = useState('');
   const [newPin, setNewPin] = useState('');
+
+  // Business mode (changing it needs the PIN) and the area list
+  const [pendingMode, setPendingMode] = useState(null);
+  const [modePin, setModePin] = useState('');
+  const [newArea, setNewArea] = useState('');
 
   // Reset data
   const [resetOpen, setResetOpen] = useState(false);
@@ -99,6 +105,46 @@ export default function SettingsScreen() {
       Alert.alert('Could Not Add Logo', e.message);
     }
   };
+
+  const confirmMode = async () => {
+    try {
+      if (!(await authApi.verifyPin(modePin))) { Alert.alert('Incorrect PIN', 'The business mode was not changed.'); return; }
+      const saved = await settingsApi.save({ business_mode: pendingMode });
+      setStore((s) => ({ ...s, business_mode: saved.business_mode }));
+      setPendingMode(null); setModePin('');
+      Alert.alert('Business Mode', saved.business_mode === 'distributor'
+        ? 'Distributor features are on. Your data was not changed.'
+        : 'Retail mode is on. Distributor features are hidden; nothing was deleted.');
+    } catch (e) {
+      Alert.alert('Could Not Change Mode', e.message);
+    }
+  };
+
+  const saveAreas = async (areas) => {
+    try {
+      const saved = await settingsApi.save({ areas });
+      setStore((s) => ({ ...s, areas: saved.areas }));
+    } catch (e) {
+      Alert.alert('Could Not Save', e.message);
+    }
+  };
+
+  const addArea = async () => {
+    const name = newArea.trim();
+    if (!name) return;
+    if (store.areas.some((a) => a.toLowerCase() === name.toLowerCase())) { Alert.alert('Area', `"${name}" is already in the list.`); return; }
+    await saveAreas(cleanAreas([...store.areas, name]));
+    setNewArea('');
+  };
+
+  const removeArea = (name) => Alert.alert(
+    'Remove area?',
+    `"${name}" will be removed from the list. Customers already in it keep their area.`,
+    [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => saveAreas(store.areas.filter((a) => a !== name)) },
+    ],
+  );
 
   const toggleAutoPrint = async (value) => {
     setStore((s) => ({ ...s, auto_print: value }));
@@ -252,6 +298,70 @@ export default function SettingsScreen() {
             <Text style={styles.userRole}>{(user?.role || 'owner').toUpperCase()}</Text>
           </View>
         </View>
+
+        {/* Business mode */}
+        <SettingSection icon="briefcase-outline" title="Business Mode">
+          <View style={styles.printerForm}>
+            {BUSINESS_MODES.map((m) => {
+              const active = store.business_mode === m.key;
+              return (
+                <TouchableOpacity
+                  key={m.key}
+                  activeOpacity={0.8}
+                  style={[styles.typeChip, active && styles.typeChipActive, { marginBottom: Spacing.sm }]}
+                  onPress={() => { setPendingMode(active ? null : m.key); setModePin(''); }}
+                >
+                  <Text style={[styles.typeChipText, active && styles.typeChipTextActive]}>
+                    {m.label}{active ? '  (current)' : ''}
+                  </Text>
+                  <Text style={styles.hint}>{m.sub}</Text>
+                </TouchableOpacity>
+              );
+            })}
+            {pendingMode && (
+              <>
+                <Text style={styles.formLabel}>
+                  Enter your PIN to switch to {BUSINESS_MODES.find((m) => m.key === pendingMode).label}
+                </Text>
+                {pinField(modePin, setModePin, 'PIN')}
+                <TouchableOpacity style={styles.saveBtn} onPress={confirmMode}>
+                  <Text style={styles.saveBtnText}>Switch Mode</Text>
+                </TouchableOpacity>
+              </>
+            )}
+            <Text style={styles.hint}>
+              Distributor adds cases, wholesale prices, credit limits, payment terms and area tracking.
+              Switching never deletes data; hidden details are kept.
+            </Text>
+
+            {store.business_mode === 'distributor' && (
+              <>
+                <Text style={styles.formLabel}>Areas / Routes</Text>
+                <View style={styles.typeRow}>
+                  {store.areas.length === 0 && <Text style={styles.hint}>No areas yet. Add your first one below.</Text>}
+                  {store.areas.map((a) => (
+                    <TouchableOpacity key={a} style={styles.typeChip} onPress={() => removeArea(a)}>
+                      <Text style={styles.typeChipText}>{a}  ✕</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TextInput
+                  style={styles.formInput}
+                  value={newArea}
+                  onChangeText={setNewArea}
+                  onSubmitEditing={addArea}
+                  placeholder="e.g. Kandy Town"
+                  placeholderTextColor={Colors.textDisabled}
+                  returnKeyType="done"
+                />
+                <TouchableOpacity style={styles.saveBtn} onPress={addArea}>
+                  <Text style={styles.saveBtnText}>Add Area</Text>
+                </TouchableOpacity>
+                <Text style={styles.hint}>Tap an area to remove it. Pick areas when adding or editing a customer.</Text>
+              </>
+            )}
+          </View>
+        </SettingSection>
 
         {/* Display & Orientation */}
         <SettingSection icon="phone-landscape-outline" title="Display & Orientation">

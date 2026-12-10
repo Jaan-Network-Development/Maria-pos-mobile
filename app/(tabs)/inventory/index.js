@@ -7,7 +7,7 @@ import {
 import { productsApi } from '../../../src/services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import {
-  money, getCurrency, WEIGHT_UNITS, hasWholesale, priceFor, packLabel, isWeighted, unitOf, priceLabel, discountLabel,
+  money, getCurrency, WEIGHT_UNITS, hasWholesale, priceFor, packLabel, isDistributor, isWeighted, unitOf, priceLabel, discountLabel,
   isLowStock, isOutOfStock, expiryInfo,
 } from '../../../src/utils/format';
 import { pickProductImage, deleteProductImage } from '../../../src/utils/productImages';
@@ -365,7 +365,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
           )}
         </View>
         {field(`Selling Price (${getCurrency()})${per} *`, 'price', { keyboardType: 'decimal-pad', placeholder: '0.00' })}
-        {field(`Wholesale Price (${getCurrency()})${per}`, 'wholesale_price', { keyboardType: 'decimal-pad', placeholder: 'Leave empty to use selling price' })}
+        {isDistributor() && field(`Wholesale Price (${getCurrency()})${per}`, 'wholesale_price', { keyboardType: 'decimal-pad', placeholder: 'Leave empty to use selling price' })}
         {field(`Cost Price (${getCurrency()})${per}`, 'cost', { keyboardType: 'decimal-pad', placeholder: '0.00' })}
         <View style={styles.formGroup}>
           <Text style={styles.formLabel}>
@@ -377,7 +377,7 @@ function ProductForm({ product, categories, onSave, onClose }) {
             onChange={({ type, value }) => setForm((p) => ({ ...p, discount_type: type, discount_value: value }))}
           />
         </View>
-        {!weighted && field('Pieces per Case', 'case_size', { keyboardType: 'number-pad', placeholder: 'e.g. 24 (leave empty if not sold in cases)' })}
+        {isDistributor() && !weighted && field('Pieces per Case', 'case_size', { keyboardType: 'number-pad', placeholder: 'e.g. 24 (leave empty if not sold in cases)' })}
         {field(`Stock${weighted ? ` (${form.unit})` : ' Qty (pieces)'}`, 'stock', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '0' })}
         {field(`Low Stock Alert Threshold${weighted ? ` (${form.unit})` : ''}`, 'low_stock_threshold', { keyboardType: weighted ? 'decimal-pad' : 'number-pad', placeholder: '5' })}
         {field('Expiry Date (YYYY-MM-DD, optional)', 'expiry_date', {
