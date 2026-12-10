@@ -4,7 +4,7 @@ import {
   Alert, KeyboardAvoidingView, Platform, Switch,
 } from 'react-native';
 import { Colors, FontSizes, Spacing, Radius } from '../theme/colors';
-import { money, getCurrency, round2, priceTypeOf, isDistributor } from '../utils/format';
+import { money, getCurrency, round2, priceTypeOf, isDistributor, isShopCustomer } from '../utils/format';
 import { PAYMENT_METHODS, buildPayment } from '../utils/payments';
 import CustomersPanel from './CustomersPanel';
 import Icon from './Icon';
@@ -149,7 +149,7 @@ export default function PaymentForm({ total, customer, onCustomerChange, process
               <Text style={styles.customerName}>{customer ? customer.name : 'Select customer *'}</Text>
               {customer && (
                 <Text style={styles.customerSub}>
-                  Owes {money(customer.credit_balance)}{isDistributor() ? ` • Limit ${money(customer.credit_limit)}` : ''}
+                  Owes {money(customer.credit_balance)}{isDistributor() && isShopCustomer(customer) ? ` • Limit ${money(customer.credit_limit)}` : ''}
                 </Text>
               )}
             </View>
