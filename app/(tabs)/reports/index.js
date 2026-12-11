@@ -459,7 +459,7 @@ export default function ReportsScreen() {
                 <View key={a.area} style={styles.topRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.topProductName}>{a.area}</Text>
-                    <Text style={styles.topProductSub}>{a.customers} customer{a.customers === 1 ? '' : 's'} owe money (today's balances)</Text>
+                    <Text style={styles.topProductSub}>{a.customers} customer{a.customers === 1 ? '' : 's'} owe money (today&apos;s balances)</Text>
                   </View>
                   <Text style={styles.topProductRevenue}>{rs(a.owed)}</Text>
                 </View>

@@ -10,24 +10,23 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const restoreSession = async () => {
+      try {
+        await settingsApi.get(); // also loads the saved currency
+        const done = await authApi.isSetup();
+        setSetupDone(done);
+        if (done) {
+          const savedUser = await SecureStore.getItemAsync('auth_user');
+          if (savedUser) setUser(JSON.parse(savedUser));
+        }
+      } catch (e) {
+        console.log('Session restore error:', e);
+      } finally {
+        setLoading(false);
+      }
+    };
     restoreSession();
   }, []);
-
-  const restoreSession = async () => {
-    try {
-      await settingsApi.get(); // also loads the saved currency
-      const done = await authApi.isSetup();
-      setSetupDone(done);
-      if (done) {
-        const savedUser = await SecureStore.getItemAsync('auth_user');
-        if (savedUser) setUser(JSON.parse(savedUser));
-      }
-    } catch (e) {
-      console.log('Session restore error:', e);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const startSession = async (res) => {
     await SecureStore.setItemAsync('auth_user', JSON.stringify(res.user));

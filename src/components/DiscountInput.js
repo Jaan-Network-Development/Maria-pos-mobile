@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { Colors, FontSizes, Spacing, Radius } from '../theme/colors';
 import { getCurrency } from '../utils/format';
@@ -6,11 +6,13 @@ import { getCurrency } from '../utils/format';
 // Percentage or fixed-amount discount. onChange({ type, value }) with a numeric value.
 export default function DiscountInput({ type, value, onChange }) {
   const [text, setText] = useState(value ? String(value) : '');
+  const [lastValue, setLastValue] = useState(value);
 
   // Follow outside changes (cart cleared, value capped) without disturbing "1." while typing
-  useEffect(() => {
+  if (value !== lastValue) {
+    setLastValue(value);
     if ((parseFloat(text) || 0) !== (value || 0)) setText(value ? String(value) : '');
-  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   return (
     <View style={styles.row}>

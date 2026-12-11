@@ -7,7 +7,7 @@ import {
 import { productsApi } from '../../../src/services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import {
-  money, getCurrency, WEIGHT_UNITS, hasWholesale, priceFor, packLabel, isDistributor, isWeighted, unitOf, priceLabel, discountLabel,
+  getCurrency, WEIGHT_UNITS, hasWholesale, priceFor, packLabel, isDistributor, isWeighted, unitOf, priceLabel, discountLabel,
   isUnlimited, isLowStock, isOutOfStock, expiryInfo,
 } from '../../../src/utils/format';
 import { pickProductImage, deleteProductImage } from '../../../src/utils/productImages';

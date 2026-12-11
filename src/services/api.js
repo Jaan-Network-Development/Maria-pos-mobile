@@ -52,6 +52,20 @@ async function multiSave(entries) {
 let idSeq = 0;
 const uid = (prefix) => `${prefix}-${Date.now()}-${++idSeq}`;
 
+// Short receipt number ("RCP-123456") from the clock. The last 6 digits repeat every ~17 minutes,
+// so when that number is already used it takes more digits until it is unique.
+export const uniqueReceiptNo = (prefix, records, now = Date.now()) => {
+  const taken = new Set(records.map((r) => r.receipt_no));
+  const digits = String(now);
+  for (let n = 6; n <= digits.length; n += 1) {
+    const no = `${prefix}-${digits.slice(-n)}`;
+    if (!taken.has(no)) return no;
+  }
+  let i = 2;
+  while (taken.has(`${prefix}-${digits}-${i}`)) i += 1;
+  return `${prefix}-${digits}-${i}`;
+};
+
 const num = (v) => parseFloat(v) || 0;
 const qtyNum = (v) => round3(parseFloat(v) || 0);
 const threshold = (v) => (v === '' || v === undefined || v === null ? 5 : Math.max(0, qtyNum(v)));
@@ -607,7 +621,7 @@ export const customersApi = {
     // Everything the payment receipt needs, so it can be printed again later
     const repayment = {
       id: repaymentId,
-      receipt_no: `PAY-${Date.now().toString().slice(-6)}`,
+      receipt_no: uniqueReceiptNo('PAY', repayments),
       customer_id: customerId,
       customer_name: customers[custIdx].name,
       amount: round2(payAmount),
@@ -668,7 +682,11 @@ export const salesApi = {
     const credit = creditPortion(payment);
 
     const saleId = uid('sale');
-    const receiptNo = data.receipt_no || data.receiptNo || `RCP-${Date.now().toString().slice(-6)}`;
+    // A receipt number already on another sale is never reused (refunds and reprints look sales up by it)
+    const requested = data.receipt_no || data.receiptNo;
+    const receiptNo = requested && !sales.some((s) => s.receipt_no === requested)
+      ? requested
+      : uniqueReceiptNo('RCP', sales);
 
     // Snapshot cost on each line so profit stays correct if the product cost changes later.
     // stock_untracked marks lines that took nothing from stock, so a return adds nothing back.

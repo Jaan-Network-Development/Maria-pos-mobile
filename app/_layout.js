@@ -1,9 +1,8 @@
 import { useEffect } from 'react';
 import { Stack } from 'expo-router';
-import { useAuth } from '../src/context/AuthContext';
 import { View, ActivityIndicator } from 'react-native';
 import { Colors } from '../src/theme/colors';
-import { AuthProvider } from '../src/context/AuthContext';
+import { AuthProvider, useAuth } from '../src/context/AuthContext';
 import { CartProvider } from '../src/context/CartContext';
 import { settingsApi } from '../src/services/api';
 import { applyOrientation } from '../src/utils/orientation';

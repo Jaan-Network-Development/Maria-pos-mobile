@@ -322,20 +322,26 @@ export default function CustomersPanel({ onSelect, onClose, creditMode = false }
   // Overdue tracking (payment terms) is a distributor feature
   const lateOf = (c) => (distributor ? overdueById[c.id] : null);
 
-  const load = useCallback(async () => {
-    try {
-      // Retail customers and distributor shops are separate lists
-      const [list, overdue] = await Promise.all([
-        customersApi.list(search, distributor ? 'distributor' : 'retail'),
-        customersApi.overdueSummary(),
-      ]);
-      setCustomers(list);
-      setOverdueById(overdue);
-    } catch (e) {
-      Alert.alert('Error', e.message);
-    }
-  }, [search, distributor]);
-  useEffect(() => { load(); }, [load]);
+  // Retail customers and distributor shops are separate lists
+  const fetchList = useCallback(() => Promise.all([
+    customersApi.list(search, distributor ? 'distributor' : 'retail'),
+    customersApi.overdueSummary(),
+  ]), [search, distributor]);
+  const showList = ([list, overdue]) => {
+    setCustomers(list);
+    setOverdueById(overdue);
+  };
+  const loadFailed = (e) => Alert.alert('Error', e.message);
+  const load = () => fetchList().then(showList).catch(loadFailed);
+
+  // A slower, older search must not overwrite the results of the newer one
+  useEffect(() => {
+    let live = true;
+    fetchList()
+      .then((res) => { if (live) showList(res); })
+      .catch(loadFailed);
+    return () => { live = false; };
+  }, [fetchList]);
 
   const selected = customers.find((c) => c.id === selectedId);
   const inSubView = adding || !!selected;

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   lineNet, round2, round3, itemUnits, isWeighted, isUnlimited, priceFor, priceTypeOf,
 } from '../utils/format';
@@ -22,8 +22,9 @@ export function CartProvider({ children }) {
   const [discount, setDiscount] = useState(NO_DISCOUNT); // whole-bill discount
   const [customer, setCustomerState] = useState(null); // null = walk-in
   const priceType = priceTypeOf(customer);
+  // The latest customer, for repriceCart (which is kept stable so screens can depend on it)
   const customerRef = useRef(null);
-  customerRef.current = customer;
+  useEffect(() => { customerRef.current = customer; }, [customer]);
 
   // Returns false when the stock limit would be passed (nothing was added)
   const addItem = (product, qty = 1) => {
@@ -81,10 +82,10 @@ export function CartProvider({ children }) {
   };
 
   // Prices every line again for the current business mode (it can be changed in Settings)
-  const repriceCart = () => {
+  const repriceCart = useCallback(() => {
     const type = priceTypeOf(customerRef.current);
     setItems((prev) => prev.map((i) => capDiscount(priceFor(i, type))));
-  };
+  }, []);
 
   // Replace the whole cart at once (used when resuming a parked bill)
   const loadItems = (next, nextDiscount, nextCustomer = null) => {

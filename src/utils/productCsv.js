@@ -54,7 +54,8 @@ const UNITS = { kg: 'kg', kgs: 'kg', kilo: 'kg', g: 'g', gram: 'g', grams: 'g', 
 
 // "1,250.00" and "Rs. 250" are fine; returns NaN when it is not a number at all
 const toNumber = (s) => {
-  const t = String(s).replace(/,/g, '').replace(/^[^\d.-]+/, '').trim();
+  // A leading currency ("Rs.", "LKR", "$") and the dot / space after it are dropped
+  const t = String(s).replace(/,/g, '').replace(/^[^\d.-]+\.?\s*/, '').trim();
   return t === '' ? NaN : Number(t);
 };
 

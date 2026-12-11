@@ -199,7 +199,7 @@ export default function BillingScreen() {
         if (lastMode.current) repriceCart();
         lastMode.current = getBusinessMode();
       }
-    }, [query, fetchProducts])
+    }, [query, fetchProducts, repriceCart])
   );
 
   const inCartQty = (id) => items.find((i) => i.id === id)?.qty || 0;
@@ -365,7 +365,7 @@ export default function BillingScreen() {
     checkingOutRef.current = true;
     setProcessing(true);
     try {
-      const receiptNo = `RCP-${Date.now().toString().slice(-6)}`;
+      // The receipt number is given by salesApi.create, which makes sure it is unique
       const salePayload = {
         items: items.map((i) => ({
           id: i.id,
@@ -390,7 +390,6 @@ export default function BillingScreen() {
         customer_name: customer?.name || 'Walk-in Customer',
         price_type: priceType,
         payment_rows: paymentRows,
-        receipt_no: receiptNo,
       };
 
       const { sale } = await salesApi.create(salePayload);
@@ -569,6 +568,7 @@ export default function BillingScreen() {
             </TouchableOpacity>
             {!showSideCart && (
               <TouchableOpacity
+                testID="open-cart"
                 style={styles.cartBadge}
                 onPress={() => setCartVisible(true)}
               >

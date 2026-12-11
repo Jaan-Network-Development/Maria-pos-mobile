@@ -38,16 +38,17 @@ const newPaid = (method, amount) => ({
   key: `paid-${method}`, method, amount: amount.toFixed(2), reference: '', bank: '', cheque_date: '',
 });
 const PAID_NOW_METHODS = ['Cash', 'Card', 'Bank Transfer', 'Online / QR'];
+const blankRow = (key, method, amount = '') => ({
+  key, method, amount, reference: '', bank: '', cheque_date: '',
+});
 
 // Single or split payment for a bill. onConfirm(rows, customer)
 // The customer belongs to the cart (it sets the prices), so changing it here re-prices the bill.
 export default function PaymentForm({ total, customer, onCustomerChange, processing, onCancel, onConfirm }) {
-  const nextKey = useRef(1);
-  const newRow = (method, amount = '') => ({
-    key: nextKey.current++, method, amount, reference: '', bank: '', cheque_date: '',
-  });
+  const nextKey = useRef(1); // key 0 is the first row
+  const newRow = (method, amount = '') => blankRow(nextKey.current++, method, amount);
   const [split, setSplit] = useState(false);
-  const [rows, setRows] = useState(() => [newRow('Cash')]);
+  const [rows, setRows] = useState(() => [blankRow(0, 'Cash')]);
   const [picking, setPicking] = useState(false);
   // Credit sale: part can be paid now, the rest goes on the customer's balance
   const [paidNow, setPaidNow] = useState('');

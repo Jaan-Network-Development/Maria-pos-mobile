@@ -26,14 +26,17 @@ export default function CsvImportModal({ visible, onClose, onImported }) {
   const [mode, setMode] = useState('skip');
   const [preview, setPreview] = useState(null); // dry-run result
   const [busy, setBusy] = useState(false);
+  const [wasVisible, setWasVisible] = useState(visible);
 
-  useEffect(() => {
+  // Start fresh each time the modal is closed
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (!visible) { setFile(null); setPreview(null); setMode('skip'); }
-  }, [visible]);
+  }
 
   // Re-check every row whenever the file or the duplicate rule changes
   useEffect(() => {
-    if (!file) { setPreview(null); return; }
+    if (!file) return;
     let live = true;
     productsApi.importRows(file.rows, { mode, dryRun: true })
       .then((res) => { if (live) setPreview(res); })
@@ -56,6 +59,7 @@ export default function CsvImportModal({ visible, onClose, onImported }) {
     const picked = await pickCsvText();
     if (!picked) return;
     const { rows, ignored } = readProductCsv(picked.text);
+    setPreview(null); // the effect fills it in for the new file
     setFile({ name: picked.name, rows, ignored });
   });
 
@@ -122,7 +126,7 @@ export default function CsvImportModal({ visible, onClose, onImported }) {
                 <Text style={styles.helpText}>3. Choose the file, check the preview, then import.</Text>
                 <Text style={[styles.helpText, { marginTop: Spacing.sm }]}>
                   Only name and price are required. Files from the MariaPOS desktop app work too.
-                  For weighed items set product_type to "unit" and unit to KG, G or L.
+                  For weighed items set product_type to &quot;unit&quot; and unit to KG, G or L.
                   case_size is pieces per case. Format the barcode column as Text in Excel.
                 </Text>
               </View>

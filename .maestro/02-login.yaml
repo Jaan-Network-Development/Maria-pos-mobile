@@ -1,0 +1,44 @@
+# Wrong PIN is rejected, right PIN opens the register. Run after 01 (needs PIN 1234).
+appId: lk.jaan.mariapos.mobile
+name: Logout and login with PIN
+---
+- launchApp:
+    stopApp: true
+
+# Sign out from Settings
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 15000
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element: "Logout"
+- tapOn: "Logout"
+- assertVisible: "Are you sure you want to log out?"
+# The dialog title is also "Logout" (index 0); the button is the second match. Android may upper-case it.
+- tapOn:
+    text: "(?i)logout"
+    index: 1
+- extendedWaitUntil:
+    visible: "Enter your cashier PIN to open the register"
+    timeout: 15000
+
+# Wrong PIN
+- tapOn: "4-6 digit PIN"
+- inputText: "0000"
+- tapOn:
+    text: "Sign In"
+    index: 1   # index 0 is the card title
+- assertVisible: "Sign In Failed"
+- assertVisible: "Incorrect PIN."
+- tapOn: "(?i)ok"
+
+# Right PIN
+- tapOn: "4-6 digit PIN"
+- eraseText
+- inputText: "1234"
+- tapOn:
+    text: "Sign In"
+    index: 1
+- extendedWaitUntil:
+    visible: "Search products or SKU..."
+    timeout: 15000

@@ -1,0 +1,65 @@
+# First run on a fresh install: set up the store with sample data, then make a cash sale.
+# Run: maestro test .maestro/01-setup-and-cash-sale.yaml   (app must be installed on the emulator/device)
+appId: lk.jaan.mariapos.mobile
+name: Setup and cash sale
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+
+# ── Setup ──
+- extendedWaitUntil:
+    visible: "Welcome to MariaPOS"
+    timeout: 20000
+- tapOn: "e.g. Maria Super"
+- inputText: "QA Store"
+- tapOn: "Shown on receipts as cashier"
+- inputText: "QA Cashier"
+- tapOn:
+    text: "4-6 digits"
+    index: 0
+- inputText: "1234"
+- tapOn:
+    text: "4-6 digits"
+    index: 0   # the first field now has a value, so the confirm field is the only one left with the placeholder
+- inputText: "1234"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Load sample data"
+- tapOn: "Load sample data"
+- scrollUntilVisible:
+    element: "Finish Setup"
+- tapOn: "Finish Setup"
+
+# ── Billing ──
+- extendedWaitUntil:
+    visible: "Search products or SKU..."
+    timeout: 20000
+- tapOn: "Search products or SKU..."
+- inputText: "Tea"
+- hideKeyboard
+- tapOn: "Ceylon Premium Black Tea.*"
+- tapOn: "Ceylon Premium Black Tea.*"
+
+# Phone layout opens the cart in a sheet; tablets show it alongside
+- runFlow:
+    when:
+      visible:
+        id: "open-cart"
+    commands:
+      - tapOn:
+          id: "open-cart"
+- assertVisible: "Cart \\(2\\)"
+- tapOn: "Checkout"
+
+# ── Payment ──
+- assertVisible: "Payment"
+- tapOn: "Exact"
+- tapOn: "Complete Sale"
+- extendedWaitUntil:
+    visible: "Sale Successful"
+    timeout: 10000
+- assertVisible: "Receipt RCP-.*"
+- takeScreenshot: cash-sale-success
+- tapOn: "New Sale"
+- assertNotVisible: "Sale Successful"
