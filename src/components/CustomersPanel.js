@@ -147,11 +147,11 @@ function CustomerDetail({ customer, onChanged, onEdit }) {
         </TouchableOpacity>
       </View>
       <View style={[styles.chips, { marginTop: Spacing.sm }]}>
+        <Text style={[styles.tag, isWholesale(customer) && styles.tagWholesale]}>
+          {isWholesale(customer) ? 'Wholesale' : 'Retail'}
+        </Text>
         {distributor && (
           <>
-            <Text style={[styles.tag, isWholesale(customer) && styles.tagWholesale]}>
-              {isWholesale(customer) ? 'Wholesale' : 'Retail'}
-            </Text>
             {!!customer.area && <Text style={styles.tag}>{customer.area}</Text>}
             <Text style={styles.tag}>Pays in {customer.payment_days ?? 30} days</Text>
           </>
@@ -279,6 +279,8 @@ function CustomerForm({ customer, initialName = '', onSaved }) {
       )}
       <Field label="Phone" value={form.phone} onChangeText={set('phone')} keyboardType="phone-pad" />
       <Field label="Address" value={form.address} onChangeText={set('address')} multiline />
+      <Text style={styles.label}>Price Type</Text>
+      <Chips options={PRICE_TYPES} value={form.price_type} onChange={set('price_type')} />
       {distributor && (
         <>
           <Text style={styles.label}>Area / Route</Text>
@@ -293,8 +295,6 @@ function CustomerForm({ customer, initialName = '', onSaved }) {
               {'No areas yet. Add them in Settings > Business Mode.'}
             </Text>
           )}
-          <Text style={styles.label}>Price Type</Text>
-          <Chips options={PRICE_TYPES} value={form.price_type} onChange={set('price_type')} />
           <Field label="Payment Days (credit bills due after)" value={form.payment_days}
             onChangeText={set('payment_days')} keyboardType="number-pad" placeholder="30" />
           <Field label={`Credit Limit (${getCurrency()})`} value={form.credit_limit}

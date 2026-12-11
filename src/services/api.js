@@ -453,7 +453,7 @@ export const productsApi = {
 const text = (v) => (v || '').trim();
 
 // Validates and normalises the editable fields of a customer. Retail customers keep only
-// name, phone and address: no credit limit, payment terms or wholesale prices.
+// name, phone, address and price type: no credit limit or payment terms.
 const cleanCustomer = (data, segment) => {
   const name = text(data.name);
   if (!name) throw new Error(segment === 'distributor' ? 'Shop name is required.' : 'Customer name is required.');
@@ -465,7 +465,7 @@ const cleanCustomer = (data, segment) => {
       address: text(data.address),
       area: '',
       notes: text(data.notes),
-      price_type: 'retail',
+      price_type: data.price_type === 'wholesale' ? 'wholesale' : 'retail',
       payment_days: null,
       credit_limit: null,
     };

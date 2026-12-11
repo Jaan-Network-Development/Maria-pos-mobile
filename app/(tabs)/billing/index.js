@@ -127,7 +127,7 @@ export default function BillingScreen() {
   const { items, addItem, removeItem, updateQty, updateLineDiscount, clearCart,
     subtotal, discountAmount, total, itemCount, discount, setDiscount, loadItems,
     customer, setCustomer, repriceCart } = useCart();
-  const priceType = priceTypeOf(customer); // wholesale prices apply only in distributor mode
+  const priceType = priceTypeOf(customer); // wholesale customers get wholesale prices in both modes
   const [pickingCustomer, setPickingCustomer] = useState(false);
   // Both modes can pick the customer in the cart. For distributors the shop also sets the prices.
   const distributor = useBusinessMode() === 'distributor';
@@ -428,7 +428,7 @@ export default function BillingScreen() {
       <Icon name={distributor ? 'storefront-outline' : 'person-outline'} size={20} color={Colors.accent} />
       <View style={{ flex: 1, marginLeft: Spacing.sm }}>
         <Text style={styles.customerSelectLabel}>
-          {distributor ? `SHOP • ${priceType === 'wholesale' ? 'WHOLESALE' : 'RETAIL'} PRICES` : 'CUSTOMER'}
+          {`${distributor ? 'SHOP' : 'CUSTOMER'} • ${priceType === 'wholesale' ? 'WHOLESALE' : 'RETAIL'} PRICES`}
         </Text>
         <Text style={styles.customerSelectName} numberOfLines={1}>{customer ? customer.name : 'Walk-in'}</Text>
         {customer?.credit_balance > 0.009 && (

@@ -28,8 +28,8 @@ export const onBusinessModeChange = (fn) => {
   return () => businessModeListeners.delete(fn);
 };
 export const isDistributor = () => businessMode === 'distributor';
-// Wholesale prices apply only in distributor mode
-export const priceTypeOf = (customer) => (isDistributor() && customer?.price_type === 'wholesale' ? 'wholesale' : 'retail');
+// Wholesale prices work in both modes: retail shops can sell to wholesale customers too
+export const priceTypeOf = (customer) => (customer?.price_type === 'wholesale' ? 'wholesale' : 'retail');
 export const setCurrency = (c) => { currency = (c || '').trim() || 'Rs.'; };
 
 export const money = (n, decimals = 2) => `${currency} ${(parseFloat(n) || 0).toFixed(decimals)}`;
@@ -85,10 +85,10 @@ export const PRICE_TYPES = [
   { key: 'wholesale', label: 'Wholesale' },
 ];
 export const retailPrice = (item) => Number(item?.retail_price ?? item?.price) || 0;
-export const hasWholesale = (item) => isDistributor() && (Number(item?.wholesale_price) || 0) > 0;
+export const hasWholesale = (item) => (Number(item?.wholesale_price) || 0) > 0;
 // The product (or cart line) priced for 'retail' or 'wholesale'
 export const priceFor = (item, priceType = 'retail') => {
-  const wholesale = isDistributor() && priceType === 'wholesale' && hasWholesale(item);
+  const wholesale = priceType === 'wholesale' && hasWholesale(item);
   return {
     ...item,
     retail_price: retailPrice(item),

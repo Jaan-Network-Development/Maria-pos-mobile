@@ -160,10 +160,10 @@ describe('customers and price types', () => {
     expect(result.current.total).toBe(0);
   });
 
-  it('keeps retail prices for wholesale customers in retail mode', async () => {
+  it('uses wholesale prices for wholesale customers in retail mode too', async () => {
     const { result } = await setup();
     await act(() => { result.current.addItem(soap, 1); result.current.setCustomer({ id: 'c1', price_type: 'wholesale' }); });
-    expect(result.current.total).toBe(100);
+    expect(result.current.total).toBe(80);
   });
 });
 

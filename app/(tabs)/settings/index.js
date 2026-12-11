@@ -7,6 +7,7 @@ import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../../../src/context/AuthContext';
 import { authApi, dataApi, settingsApi, cleanAreas } from '../../../src/services/api';
 import { BUSINESS_MODES } from '../../../src/utils/format';
+
 import { printerService } from '../../../src/services/printerService';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
 import { StatusBar } from 'expo-status-bar';
@@ -15,6 +16,8 @@ import AppHeader from '../../../src/components/AppHeader';
 import Icon from '../../../src/components/Icon';
 import { pickLogo } from '../../../src/utils/logo';
 import { ORIENTATION_OPTIONS, applyOrientation } from '../../../src/utils/orientation';
+
+const MODE_ICONS = { retail: 'storefront-outline', distributor: 'cube-outline' };
 
 const CURRENCY_PRESETS = ['Rs.', 'LKR', '$', '€', '£', '₹'];
 
@@ -55,9 +58,7 @@ export default function SettingsScreen() {
   const [oldPin, setOldPin] = useState('');
   const [newPin, setNewPin] = useState('');
 
-  // Business mode (changing it needs the PIN) and the area list
-  const [pendingMode, setPendingMode] = useState(null);
-  const [modePin, setModePin] = useState('');
+  // Business mode and the area list
   const [newArea, setNewArea] = useState('');
 
   // Reset data
@@ -106,12 +107,11 @@ export default function SettingsScreen() {
     }
   };
 
-  const confirmMode = async () => {
+  const switchMode = async (mode) => {
+    if (store.business_mode === mode) return;
     try {
-      if (!(await authApi.verifyPin(modePin))) { Alert.alert('Incorrect PIN', 'The business mode was not changed.'); return; }
-      const saved = await settingsApi.save({ business_mode: pendingMode });
+      const saved = await settingsApi.save({ business_mode: mode });
       setStore((s) => ({ ...s, business_mode: saved.business_mode }));
-      setPendingMode(null); setModePin('');
       Alert.alert('Business Mode', saved.business_mode === 'distributor'
         ? 'Distributor features are on. Your data was not changed.'
         : 'Retail mode is on. Distributor features are hidden; nothing was deleted.');
@@ -302,35 +302,34 @@ export default function SettingsScreen() {
         {/* Business mode */}
         <SettingSection icon="briefcase-outline" title="Business Mode">
           <View style={styles.printerForm}>
-            {BUSINESS_MODES.map((m) => {
-              const active = store.business_mode === m.key;
-              return (
-                <TouchableOpacity
-                  key={m.key}
-                  activeOpacity={0.8}
-                  style={[styles.typeChip, active && styles.typeChipActive, { marginBottom: Spacing.sm }]}
-                  onPress={() => { setPendingMode(active ? null : m.key); setModePin(''); }}
-                >
-                  <Text style={[styles.typeChipText, active && styles.typeChipTextActive]}>
-                    {m.label}{active ? '  (current)' : ''}
-                  </Text>
-                  <Text style={styles.hint}>{m.sub}</Text>
-                </TouchableOpacity>
-              );
-            })}
-            {pendingMode && (
-              <>
-                <Text style={styles.formLabel}>
-                  Enter your PIN to switch to {BUSINESS_MODES.find((m) => m.key === pendingMode).label}
-                </Text>
-                {pinField(modePin, setModePin, 'PIN')}
-                <TouchableOpacity style={styles.saveBtn} onPress={confirmMode}>
-                  <Text style={styles.saveBtnText}>Switch Mode</Text>
-                </TouchableOpacity>
-              </>
-            )}
+            <View style={styles.modeTabs}>
+              {BUSINESS_MODES.map((m) => {
+                const active = store.business_mode === m.key;
+                return (
+                  <TouchableOpacity
+                    key={m.key}
+                    activeOpacity={0.85}
+                    style={[styles.modeTab, active && styles.modeTabActive]}
+                    onPress={() => switchMode(m.key)}
+                  >
+                    <View style={[styles.modeIcon, active && styles.modeIconActive]}>
+                      <Icon name={MODE_ICONS[m.key]} size={20} color={active ? '#ffffff' : Colors.textSecondary} />
+                    </View>
+                    <View style={styles.modeText}>
+                      <Text style={[styles.modeLabel, active && styles.modeLabelActive]}>{m.label}</Text>
+                      <Text style={styles.modeSub}>{m.sub}</Text>
+                    </View>
+                    <Icon
+                      name={active ? 'checkmark-circle' : 'ellipse-outline'}
+                      size={22}
+                      color={active ? Colors.accent : Colors.textDisabled}
+                    />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
             <Text style={styles.hint}>
-              Distributor adds cases, wholesale prices, credit limits, payment terms and area tracking.
+              Distributor adds cases, credit limits, payment terms and area tracking. Wholesale prices work in both modes.
               Switching never deletes data; hidden details are kept.
             </Text>
 
@@ -647,6 +646,22 @@ const styles = StyleSheet.create({
     paddingVertical: Platform.OS === 'ios' ? 12 : 10,
     fontSize: FontSizes.md, color: Colors.textPrimary, marginBottom: Spacing.sm,
   },
+  modeTabs: { gap: Spacing.sm, marginBottom: Spacing.sm },
+  modeTab: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.md,
+    borderWidth: 1.5, borderColor: Colors.border, borderRadius: Radius.md,
+    backgroundColor: Colors.secondary, paddingVertical: Spacing.md, paddingHorizontal: Spacing.md,
+  },
+  modeTabActive: { borderColor: Colors.accent, backgroundColor: Colors.accentLight },
+  modeIcon: {
+    width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: Colors.border,
+  },
+  modeIconActive: { backgroundColor: Colors.accent },
+  modeText: { flex: 1 },
+  modeLabel: { fontSize: FontSizes.md, fontWeight: '700', color: Colors.textPrimary },
+  modeLabelActive: { color: Colors.accent },
+  modeSub: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2, lineHeight: 16 },
   typeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginBottom: Spacing.sm },
   typeChip: {
     borderWidth: 1.5, borderColor: Colors.border, borderRadius: Radius.full,

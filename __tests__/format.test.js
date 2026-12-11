@@ -99,9 +99,11 @@ describe('quantities, weights and cases', () => {
 describe('price types', () => {
   const product = { price: 100, wholesale_price: 80 };
 
-  it('always uses retail prices in retail mode', () => {
-    expect(priceTypeOf({ price_type: 'wholesale' })).toBe('retail');
-    expect(priceFor(product, 'wholesale').price).toBe(100);
+  it('uses wholesale prices for wholesale customers in retail mode too', () => {
+    expect(priceTypeOf({ price_type: 'wholesale' })).toBe('wholesale');
+    expect(priceTypeOf({ price_type: 'retail' })).toBe('retail');
+    expect(priceTypeOf(null)).toBe('retail');
+    expect(priceFor(product, 'wholesale').price).toBe(80);
   });
 
   it('uses wholesale prices for wholesale customers in distributor mode', () => {
