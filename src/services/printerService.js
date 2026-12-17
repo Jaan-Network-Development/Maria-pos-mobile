@@ -8,7 +8,10 @@ import { Buffer } from 'buffer';
 import { settingsApi } from './api';
 import { logoToEscPos } from '../utils/logo';
 import { escapeHtml } from '../utils/format';
-import { buildReceipt, buildPaymentReceipt } from '../utils/receipt';
+import {
+  buildReceipt, buildPaymentReceipt, billLanguageOf, isRichReceipt, receiptLinesToHtml, RECEIPT_HTML_CSS,
+} from '../utils/receipt';
+import { renderReceiptImage } from '../components/ReceiptImageHost';
 
 const PRINTER_KEY = 'printer_config';
 
@@ -66,7 +69,6 @@ async function printBluetooth(address, receiptLines, { logo, paperMm, barcode })
   if (!device) {
     device = await RNBluetoothClassic.connectToDevice(address, { delimiter: '', charset: 'ascii' });
   }
-  const text = Array.isArray(receiptLines) ? receiptLines.join('\n') : String(receiptLines);
   // Limit the print area to the chosen paper width, so the centred logo and barcode line
   // up with the text even when a 58mm layout is printed on an 80mm printer.
   const dots = paperMm >= 80 ? 576 : 384;
@@ -82,7 +84,14 @@ async function printBluetooth(address, receiptLines, { logo, paperMm, barcode })
     }
     if (raster) await device.write(raster.toString('base64'), 'base64');
   }
-  await device.write(toAscii(text) + '\n', 'ascii');
+  if (isRichReceipt(receiptLines)) {
+    // Sinhala: the printer has no Sinhala letters, so the whole bill is printed as an image
+    const png = await renderReceiptImage(receiptLines, { dots, columns: paperMm >= 80 ? 48 : 32 });
+    await device.write(logoToEscPos(png, dots).toString('base64'), 'base64');
+  } else {
+    const text = Array.isArray(receiptLines) ? receiptLines.join('\n') : String(receiptLines);
+    await device.write(toAscii(text) + '\n', 'ascii');
+  }
   await device.write((barcode ? barcodeCommand(barcode) : '') + '\n\n\n' + ESC_CUT, 'ascii');
 }
 
@@ -150,9 +159,10 @@ export const printerService = {
     const pageWidth = is80mm ? '80mm' : '58mm';
     const bodyWidth = is80mm ? '72mm' : '48mm';
 
-    const textContent = escapeHtml(
-      Array.isArray(receiptLines) ? receiptLines.join('\n') : String(receiptLines)
-    );
+    const rich = isRichReceipt(receiptLines);
+    const textContent = rich
+      ? receiptLinesToHtml(receiptLines)
+      : `<pre>${escapeHtml(Array.isArray(receiptLines) ? receiptLines.join('\n') : String(receiptLines))}</pre>`;
 
     const html = `
       <!DOCTYPE html>
@@ -188,9 +198,10 @@ export const printerService = {
               line-height: inherit;
               margin: 0;
             }
+            ${rich ? RECEIPT_HTML_CSS : ''}
           </style>
         </head>
-        <body>${logo ? `<img src="data:image/png;base64,${logo}" />` : ''}<pre>${textContent}</pre></body>
+        <body>${logo ? `<img src="data:image/png;base64,${logo}" />` : ''}${textContent}</body>
       </html>
     `;
 
@@ -208,14 +219,14 @@ export const printerService = {
   // Builds and prints a receipt from a stored sale record
   printSale: async (sale, { reprint = false } = {}) => {
     const [store, config] = await Promise.all([settingsApi.get(), printerService.getConfig()]);
-    const lines = buildReceipt(sale, store, { paperMm: config?.paperMm, reprint });
+    const lines = buildReceipt(sale, store, { paperMm: config?.paperMm, reprint, lang: billLanguageOf(store) });
     return printerService.print(lines, { barcode: sale.receipt_no });
   },
 
   // Prints the receipt for a credit repayment
   printRepayment: async (repayment, { reprint = false } = {}) => {
     const [store, config] = await Promise.all([settingsApi.get(), printerService.getConfig()]);
-    const lines = buildPaymentReceipt(repayment, store, { paperMm: config?.paperMm, reprint });
+    const lines = buildPaymentReceipt(repayment, store, { paperMm: config?.paperMm, reprint, lang: billLanguageOf(store) });
     return printerService.print(lines, { barcode: repayment.receipt_no });
   },
 };

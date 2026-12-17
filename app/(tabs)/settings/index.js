@@ -7,6 +7,7 @@ import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../../../src/context/AuthContext';
 import { authApi, dataApi, settingsApi, cleanAreas } from '../../../src/services/api';
 import { BUSINESS_MODES } from '../../../src/utils/format';
+import { BILL_LANGUAGES } from '../../../src/utils/receipt';
 
 import { printerService } from '../../../src/services/printerService';
 import { Colors, FontSizes, Spacing, Radius } from '../../../src/theme/colors';
@@ -90,6 +91,16 @@ export default function SettingsScreen() {
       Alert.alert('Could Not Save', e.message);
     } finally {
       setSavingStore(false);
+    }
+  };
+
+  // Saved straight away, like the logo, so the next bill prints in the chosen language
+  const saveBillLanguage = async (bill_language) => {
+    try {
+      const saved = await settingsApi.save({ bill_language });
+      setStore((s) => ({ ...s, bill_language: saved.bill_language }));
+    } catch (e) {
+      Alert.alert('Could Not Save', e.message);
     }
   };
 
@@ -408,6 +419,24 @@ export default function SettingsScreen() {
             {field('Address', 'address', { placeholder: 'Optional' })}
             {field('Phone', 'phone', { placeholder: 'Optional', keyboardType: 'phone-pad' })}
             {field('Receipt Footer', 'footer', { placeholder: 'Thank you!' })}
+            <Text style={styles.formLabel}>Bill Language</Text>
+            <View style={styles.typeRow}>
+              {BILL_LANGUAGES.map((l) => {
+                const active = (store.bill_language || 'en') === l.key;
+                return (
+                  <TouchableOpacity
+                    key={l.key}
+                    style={[styles.typeChip, active && styles.typeChipActive]}
+                    onPress={() => saveBillLanguage(l.key)}
+                  >
+                    <Text style={[styles.typeChipText, active && styles.typeChipTextActive]}>{l.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={styles.hint}>
+              Language of printed bills and payment receipts. Product and customer names print as you typed them.
+            </Text>
             <Text style={styles.formLabel}>Currency</Text>
             <View style={styles.typeRow}>
               {CURRENCY_PRESETS.map((c) => (

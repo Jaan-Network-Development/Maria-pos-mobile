@@ -15,6 +15,7 @@ import { StatusBar } from 'expo-status-bar';
 import Screen from '../../../src/components/Screen';
 import AppHeader from '../../../src/components/AppHeader';
 import Icon from '../../../src/components/Icon';
+import ReceiptPreview from '../../../src/components/ReceiptPreview';
 import { useResponsive } from '../../../src/utils/responsive';
 
 const FILTERS = ['All', 'Today', 'Credit', 'Refunded'];
@@ -55,6 +56,8 @@ export default function SalesHistoryScreen() {
   const [refundQty, setRefundQty] = useState({}); // item id -> qty to return
   const [refunding, setRefunding] = useState(false);
   const [printing, setPrinting] = useState(false);
+  // Sale whose bill is shown as it prints (another sale opens on its details again)
+  const [billFor, setBillFor] = useState(null);
   const [customersOpen, setCustomersOpen] = useState(false);
 
   const fetchSales = useCallback(async () => {
@@ -170,21 +173,35 @@ export default function SalesHistoryScreen() {
     }
   };
 
-  const renderReceiptDetail = (sale, embedded = false) => (
+  const renderReceiptDetail = (sale, embedded = false) => {
+    const billView = billFor === sale.id;
+    return (
     <View style={embedded ? styles.detailPaneCard : styles.modalCard}>
       <View style={styles.modalHeader}>
         <View>
           <Text style={styles.modalTitle}>{sale.receipt_no}</Text>
           <Text style={styles.modalSub}>{new Date(sale.created_at).toLocaleString()}</Text>
         </View>
-        {!embedded && (
-          <TouchableOpacity onPress={() => setSelectedSale(null)}>
-            <Icon name="close" size={24} color={Colors.textSecondary} />
+        <View style={styles.headerBtns}>
+          <TouchableOpacity
+            style={[styles.billBtn, billView && styles.billBtnActive]}
+            onPress={() => setBillFor(billView ? null : sale.id)}
+            accessibilityLabel={billView ? 'Show sale details' : 'View bill'}
+          >
+            <Icon name={billView ? 'list-outline' : 'receipt-outline'} size={15} color={billView ? Colors.textOnAccent : Colors.accent} />
+            <Text style={[styles.billBtnText, billView && { color: Colors.textOnAccent }]}>{billView ? 'Details' : 'View Bill'}</Text>
           </TouchableOpacity>
-        )}
+          {!embedded && (
+            <TouchableOpacity onPress={() => setSelectedSale(null)}>
+              <Icon name="close" size={24} color={Colors.textSecondary} />
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       <ScrollView style={styles.modalScroll}>
+        {billView ? <ReceiptPreview sale={sale} /> : (
+        <>
         <View style={styles.receiptSection}>
           <Text style={styles.receiptLabel}>Cashier: <Text style={styles.receiptVal}>{sale.cashier || 'Admin'}</Text></Text>
           <Text style={styles.receiptLabel}>Customer: <Text style={styles.receiptVal}>{sale.customer_name || 'Walk-in Customer'}</Text></Text>
@@ -249,6 +266,8 @@ export default function SalesHistoryScreen() {
             <Text style={styles.grandTotalVal}>{money(parseFloat(sale.total), 2)}</Text>
           </View>
         </View>
+        </>
+        )}
       </ScrollView>
 
       {/* Action Buttons */}
@@ -273,7 +292,8 @@ export default function SalesHistoryScreen() {
         )}
       </View>
     </View>
-  );
+    );
+  };
 
   return (
     <Screen>
@@ -657,6 +677,13 @@ const styles = StyleSheet.create({
   },
   modalTitle: { fontSize: FontSizes.lg, fontWeight: '800', color: Colors.textPrimary },
   modalSub: { fontSize: FontSizes.xs, color: Colors.textSecondary, marginTop: 2 },
+  headerBtns: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  billBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingVertical: 6,
+    borderRadius: Radius.full, borderWidth: 1.5, borderColor: Colors.accent, backgroundColor: Colors.accentLight,
+  },
+  billBtnActive: { backgroundColor: Colors.accent },
+  billBtnText: { fontSize: FontSizes.xs, fontWeight: '700', color: Colors.accent },
   modalScroll: { marginVertical: Spacing.sm },
 
   receiptSection: { paddingVertical: Spacing.xs, gap: 4 },

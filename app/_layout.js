@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from '../src/context/AuthContext';
 import { CartProvider } from '../src/context/CartContext';
 import { settingsApi } from '../src/services/api';
 import { applyOrientation } from '../src/utils/orientation';
+import ReceiptImageHost from '../src/components/ReceiptImageHost';
 
 
 function RootLayoutNav() {
@@ -43,7 +44,11 @@ export default function RootLayout() {
   return (
     <AuthProvider>
       <CartProvider>
-        <RootLayoutNav />
+        <View style={{ flex: 1 }}>
+          {/* Draws Sinhala bills for Bluetooth printers; sits underneath every screen */}
+          <ReceiptImageHost />
+          <RootLayoutNav />
+        </View>
       </CartProvider>
     </AuthProvider>
   );

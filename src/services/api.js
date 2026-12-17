@@ -122,6 +122,7 @@ export const DEFAULT_SETTINGS = {
   currency: 'Rs.',
   orientation: 'auto', // 'auto' | 'portrait' | 'landscape'
   business_mode: 'retail', // 'retail' | 'distributor'
+  bill_language: 'en', // 'en' | 'si' (Sinhala)
   areas: [], // area / route names the owner manages (distributor mode)
 };
 
@@ -141,6 +142,7 @@ export const settingsApi = {
     const settings = { ...DEFAULT_SETTINGS, ...stored };
     settings.business_mode = settings.business_mode === 'distributor' ? 'distributor' : 'retail';
     settings.areas = cleanAreas(settings.areas);
+    settings.bill_language = settings.bill_language === 'si' ? 'si' : 'en';
     setCurrency(settings.currency); // keep amount formatting in sync everywhere
     setBusinessMode(settings.business_mode);
     return settings;
@@ -149,6 +151,7 @@ export const settingsApi = {
     const next = { ...(await settingsApi.get()), ...patch };
     next.business_mode = next.business_mode === 'distributor' ? 'distributor' : 'retail';
     next.areas = cleanAreas(next.areas);
+    next.bill_language = next.bill_language === 'si' ? 'si' : 'en';
     await saveStored(KEYS.settings, next);
     setCurrency(next.currency);
     setBusinessMode(next.business_mode);
