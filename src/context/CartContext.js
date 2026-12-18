@@ -6,6 +6,7 @@ import {
 const CartContext = createContext(null);
 
 const NO_DISCOUNT = { type: 'percent', value: 0 };
+const DEFAULT_PRICE_TYPE = 'wholesale';
 
 // Unlimited-quantity products are never capped by stock
 const hasStockLimit = (product) => !isUnlimited(product) && typeof product.stock === 'number';
@@ -21,11 +22,12 @@ export function CartProvider({ children }) {
   const [items, setItems] = useState([]);
   const [discount, setDiscount] = useState(NO_DISCOUNT); // whole-bill discount
   const [customer, setCustomerState] = useState(null); // null = walk-in
-  // The bill's price type, switched on the bill itself (retail by default).
-  const [priceType, setPriceTypeState] = useState('retail');
+  // The bill's price type. Wholesale is the default: a product with a wholesale price is billed at it,
+  // and one without falls back to its retail price. The bill's switch can change it to retail.
+  const [priceType, setPriceTypeState] = useState(DEFAULT_PRICE_TYPE);
   // The latest values, for repriceCart (which is kept stable so screens can depend on it)
   const customerRef = useRef(null);
-  const priceTypeRef = useRef('retail');
+  const priceTypeRef = useRef(DEFAULT_PRICE_TYPE);
   useEffect(() => { customerRef.current = customer; }, [customer]);
   useEffect(() => { priceTypeRef.current = priceType; }, [priceType]);
 
@@ -100,7 +102,7 @@ export function CartProvider({ children }) {
 
   // Replace the whole cart at once (used when resuming a parked bill)
   const loadItems = (next, nextDiscount, nextCustomer = null, nextPriceType = null) => {
-    const type = nextPriceType === 'wholesale' ? 'wholesale' : 'retail';
+    const type = nextPriceType === 'retail' ? 'retail' : DEFAULT_PRICE_TYPE;
     customerRef.current = nextCustomer;
     priceTypeRef.current = type;
     setPriceTypeState(type);
@@ -119,8 +121,8 @@ export function CartProvider({ children }) {
     setDiscount(NO_DISCOUNT);
     setCustomerState(null);
     customerRef.current = null;
-    priceTypeRef.current = 'retail';
-    setPriceTypeState('retail');
+    priceTypeRef.current = DEFAULT_PRICE_TYPE;
+    setPriceTypeState(DEFAULT_PRICE_TYPE);
   };
 
   const subtotal = round2(items.reduce((sum, i) => sum + lineNet(i), 0));

@@ -384,7 +384,8 @@ export default function BillingScreen() {
         cashier: user?.full_name || user?.username || 'Admin',
         customer_id: customer?.id || null,
         customer_name: customer?.name || 'Walk-in Customer',
-        price_type: priceType,
+        // Wholesale only when some line really was priced at a wholesale price
+        price_type: items.some((i) => i.price_type === 'wholesale') ? 'wholesale' : 'retail',
         payment_rows: paymentRows,
       };
 
@@ -436,8 +437,8 @@ export default function BillingScreen() {
     </View>
   );
 
-  // Shown when any product has a wholesale price (or the bill is already on wholesale)
-  const showPriceSwitch = priceType === 'wholesale' || products.some(hasWholesale);
+  // Shown when any product has a wholesale price
+  const showPriceSwitch = products.some(hasWholesale);
 
   // Retail / Wholesale for this bill. Products without a wholesale price stay at retail.
   const renderPriceSwitch = () => (
