@@ -12,7 +12,7 @@ import { printerService } from '../../../src/services/printerService';
 import BarcodeScannerModal from '../../../src/components/BarcodeScannerModal';
 import {
   lineNet, money, priceLabel, discountLabel, isWeighted, isUnlimited, isLowStock, isOutOfStock,
-  expiryInfo, isExpired, round3, priceFor, caseSize, packLabel, priceTypeOf, getBusinessMode,
+  expiryInfo, isExpired, round3, priceFor, caseSize, packLabel, getBusinessMode, PRICE_TYPES, hasWholesale,
 } from '../../../src/utils/format';
 import ProductImage from '../../../src/components/ProductImage';
 import LineEditor from '../../../src/components/LineEditor';
@@ -126,8 +126,8 @@ export default function BillingScreen() {
   const { user } = useAuth();
   const { items, addItem, removeItem, updateQty, updateLineDiscount, clearCart,
     subtotal, discountAmount, total, itemCount, discount, setDiscount, loadItems,
-    customer, setCustomer, repriceCart } = useCart();
-  const priceType = priceTypeOf(customer); // wholesale customers get wholesale prices in both modes
+    customer, setCustomer, repriceCart, priceType, setPriceType } = useCart();
+  // The bill's price type: set by the customer chosen, or switched with the Retail/Wholesale buttons
   const [pickingCustomer, setPickingCustomer] = useState(false);
   // Both modes can pick the customer in the cart. For distributors the shop also sets the prices.
   const distributor = useBusinessMode() === 'distributor';
@@ -284,6 +284,7 @@ export default function BillingScreen() {
         discount,
         customer_id: customer?.id || null,
         customer_name: customer?.name || '',
+        price_type: priceType,
         subtotal,
         total,
       },
@@ -317,10 +318,10 @@ export default function BillingScreen() {
         discount_value: i.discount_value ?? i.itemDiscount ?? 0,
       });
     });
-    // Prices follow the customer's current price type
+    // Prices follow the price type the bill was parked with (older parked bills: the customer's)
     const parkedCustomer = parked.customer_id ? await customersApi.get(parked.customer_id) : null;
     if (parked.customer_id && !parkedCustomer) notes.push(`Customer ${parked.customer_name}: no longer exists`);
-    loadItems(restored, parked.discount || 0, parkedCustomer);
+    loadItems(restored, parked.discount || 0, parkedCustomer, parked.price_type);
 
     const remaining = parkedCarts.filter((p) => p.id !== parked.id);
     await AsyncStorage.setItem(STORAGE_PARKED_CARTS, JSON.stringify(remaining));
@@ -334,17 +335,12 @@ export default function BillingScreen() {
       Alert.alert('Empty Cart', 'Add items before checking out.');
       return;
     }
-    // Pick up any balance or price-type change made since the customer was chosen
+    // Pick up any balance change made since the customer was chosen
     if (customer) {
       const fresh = await customersApi.get(customer.id);
       if (!fresh) {
         setCustomer(null);
         Alert.alert('Customer Removed', `${customer.name} no longer exists. The bill is now for a walk-in customer.`);
-        return;
-      }
-      if (priceTypeOf(fresh) !== priceTypeOf(customer)) {
-        setCustomer(fresh);
-        Alert.alert('Prices Updated', `${fresh.name}'s price type changed, so the cart prices were updated. Check the total and checkout again.`);
         return;
       }
       setCustomer(fresh);
@@ -412,15 +408,9 @@ export default function BillingScreen() {
     }
   };
 
-  // Choosing a wholesale customer re-prices the whole cart
   const chooseCustomer = (c) => {
     setPickingCustomer(false);
-    const before = priceType;
     setCustomer(c);
-    const after = priceTypeOf(c);
-    if (items.length > 0 && before !== after) {
-      Alert.alert('Prices Updated', `The cart now uses ${after} prices.`);
-    }
   };
 
   const renderCustomerBar = () => (
@@ -443,6 +433,30 @@ export default function BillingScreen() {
       <TouchableOpacity style={styles.changeCustBtn} onPress={() => setPickingCustomer(true)}>
         <Text style={styles.changeCustBtnText}>{customer ? 'Change' : 'Select'}</Text>
       </TouchableOpacity>
+    </View>
+  );
+
+  // Shown when any product has a wholesale price (or the bill is already on wholesale)
+  const showPriceSwitch = priceType === 'wholesale' || products.some(hasWholesale);
+
+  // Retail / Wholesale for this bill. Products without a wholesale price stay at retail.
+  const renderPriceSwitch = () => (
+    <View style={styles.priceSwitch}>
+      {PRICE_TYPES.map((t) => {
+        const active = priceType === t.key;
+        return (
+          <TouchableOpacity
+            key={t.key}
+            style={[styles.priceSwitchBtn, active && styles.priceSwitchBtnActive]}
+            onPress={() => {
+              if (active) return;
+              setPriceType(t.key);
+            }}
+          >
+            <Text style={[styles.priceSwitchText, active && styles.priceSwitchTextActive]}>{t.label} prices</Text>
+          </TouchableOpacity>
+        );
+      })}
     </View>
   );
 
@@ -482,6 +496,7 @@ export default function BillingScreen() {
       </View>
 
       {renderCustomerBar()}
+      {showPriceSwitch && renderPriceSwitch()}
 
       {items.length === 0 ? (
         <View style={styles.emptyCart}>
@@ -852,6 +867,19 @@ const styles = StyleSheet.create({
   customerSelectDebt: { fontSize: 10, color: Colors.danger, fontWeight: '600' },
   changeCustBtn: { paddingHorizontal: Spacing.sm, paddingVertical: 4, backgroundColor: Colors.primary, borderRadius: Radius.sm, borderWidth: 1, borderColor: Colors.border },
   changeCustBtnText: { fontSize: FontSizes.xs, fontWeight: '700', color: Colors.accent },
+  priceSwitch: {
+    flexDirection: 'row',
+    backgroundColor: Colors.secondary,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 2,
+    marginBottom: Spacing.sm,
+  },
+  priceSwitchBtn: { flex: 1, paddingVertical: 6, alignItems: 'center', borderRadius: Radius.sm },
+  priceSwitchBtnActive: { backgroundColor: Colors.accent },
+  priceSwitchText: { fontSize: FontSizes.xs, fontWeight: '700', color: Colors.textSecondary },
+  priceSwitchTextActive: { color: Colors.primary },
 
   cartPanel: {
     backgroundColor: Colors.primary,

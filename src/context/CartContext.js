@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
-  lineNet, round2, round3, itemUnits, isWeighted, isUnlimited, priceFor, priceTypeOf,
+  lineNet, round2, round3, itemUnits, isWeighted, isUnlimited, priceFor,
 } from '../utils/format';
 
 const CartContext = createContext(null);
@@ -21,10 +21,13 @@ export function CartProvider({ children }) {
   const [items, setItems] = useState([]);
   const [discount, setDiscount] = useState(NO_DISCOUNT); // whole-bill discount
   const [customer, setCustomerState] = useState(null); // null = walk-in
-  const priceType = priceTypeOf(customer);
-  // The latest customer, for repriceCart (which is kept stable so screens can depend on it)
+  // The bill's price type, switched on the bill itself (retail by default).
+  const [priceType, setPriceTypeState] = useState('retail');
+  // The latest values, for repriceCart (which is kept stable so screens can depend on it)
   const customerRef = useRef(null);
+  const priceTypeRef = useRef('retail');
   useEffect(() => { customerRef.current = customer; }, [customer]);
+  useEffect(() => { priceTypeRef.current = priceType; }, [priceType]);
 
   // Returns false when the stock limit would be passed (nothing was added)
   const addItem = (product, qty = 1) => {
@@ -74,22 +77,33 @@ export function CartProvider({ children }) {
     }));
   };
 
-  // Choosing a customer re-prices every line for their price type (null = walk-in, retail)
-  const setCustomer = (next) => {
-    const type = priceTypeOf(next);
-    setCustomerState(next || null);
+  const applyPriceType = (type) => {
+    priceTypeRef.current = type;
+    setPriceTypeState(type);
     setItems((prev) => prev.map((i) => capDiscount(priceFor(i, type))));
   };
 
-  // Prices every line again for the current business mode (it can be changed in Settings)
+  // Switch the whole bill between retail and wholesale prices
+  const setPriceType = (type) => applyPriceType(type === 'wholesale' ? 'wholesale' : 'retail');
+
+  // The customer does not set the prices: the bill's Retail/Wholesale switch does
+  const setCustomer = (next) => {
+    customerRef.current = next || null;
+    setCustomerState(next || null);
+  };
+
+  // Prices every line again (the business mode or product prices can change in Settings)
   const repriceCart = useCallback(() => {
-    const type = priceTypeOf(customerRef.current);
+    const type = priceTypeRef.current;
     setItems((prev) => prev.map((i) => capDiscount(priceFor(i, type))));
   }, []);
 
   // Replace the whole cart at once (used when resuming a parked bill)
-  const loadItems = (next, nextDiscount, nextCustomer = null) => {
-    const type = priceTypeOf(nextCustomer);
+  const loadItems = (next, nextDiscount, nextCustomer = null, nextPriceType = null) => {
+    const type = nextPriceType === 'wholesale' ? 'wholesale' : 'retail';
+    customerRef.current = nextCustomer;
+    priceTypeRef.current = type;
+    setPriceTypeState(type);
     setCustomerState(nextCustomer);
     setItems(next.map((i) => capDiscount(priceFor(i, type))));
     // Bills parked by an older version stored the bill discount as a plain percentage
@@ -104,6 +118,9 @@ export function CartProvider({ children }) {
     setItems([]);
     setDiscount(NO_DISCOUNT);
     setCustomerState(null);
+    customerRef.current = null;
+    priceTypeRef.current = 'retail';
+    setPriceTypeState('retail');
   };
 
   const subtotal = round2(items.reduce((sum, i) => sum + lineNet(i), 0));
@@ -120,7 +137,7 @@ export function CartProvider({ children }) {
       value={{
         items,
         discount, setDiscount,
-        customer, setCustomer, priceType,
+        customer, setCustomer, priceType, setPriceType,
         addItem, removeItem, updateQty, updateLineDiscount, loadItems, clearCart, repriceCart,
         subtotal, discountAmount, total, itemCount,
       }}

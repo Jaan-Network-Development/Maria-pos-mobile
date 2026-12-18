@@ -56,16 +56,19 @@ const LABELS = {
   },
 };
 
-// Profit on a bill: what the customer pays (after bill discounts and returns) minus the cost of
-// the items kept. Each line carries the product cost saved at the time of the sale, as in Reports.
+// Profit (ලාභය) on a bill: for each item kept, the selling (retail) price minus the wholesale price,
+// times the quantity. It does not depend on which price the bill used. Each line carries the retail
+// and wholesale prices saved at the time of the sale; a line with no wholesale price (or an older
+// bill) is measured from the product cost instead.
 export function saleProfit(sale) {
   const refundedQty = sale.refunded_qty || {};
-  const cost = (sale.items || []).reduce((sum, l) => {
+  const profit = (sale.items || []).reduce((sum, l) => {
     const qty = Math.max(0, (Number(l.qty) || 0) - (refundedQty[l.id] || 0));
-    return sum + qty * (Number(l.cost) || 0);
+    const selling = Number(l.retail_price) || Number(l.price) || 0;
+    const base = Number(l.wholesale_price) > 0 ? Number(l.wholesale_price) : Number(l.cost) || 0;
+    return sum + qty * (selling - base);
   }, 0);
-  const net = (parseFloat(sale.total) || 0) - (parseFloat(sale.refunded_amount) || 0);
-  return Math.round((net - cost) * 100) / 100;
+  return Math.round(profit * 100) / 100;
 }
 
 // Payment method names ("Cash + Credit", "Card ****1234") in the bill language

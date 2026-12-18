@@ -98,6 +98,13 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="expenses/index"
+        options={{
+          title: 'Expenses',
+          tabBarIcon: ({ focused }) => <TabIcon name="wallet" focused={focused} />,
+        }}
+      />
+      <Tabs.Screen
         name="settings/index"
         options={{
           title: 'Settings',

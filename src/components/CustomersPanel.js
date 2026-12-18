@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { customersApi, settingsApi, NO_AREA } from '../services/api';
 import { Colors, FontSizes, Spacing, Radius } from '../theme/colors';
-import { money, getCurrency, PRICE_TYPES, dueDateKey, daysLate, round2, priceTypeOf } from '../utils/format';
+import { money, getCurrency, dueDateKey, daysLate, round2 } from '../utils/format';
 import { createStatementPdf, sharePdf } from '../utils/pdfReport';
 import { useBusinessMode } from '../utils/useBusinessMode';
 import { REPAYMENT_METHODS, paymentLabel } from '../utils/payments';
@@ -44,7 +44,6 @@ function Chips({ options, value, onChange }) {
   );
 }
 
-const isWholesale = (c) => priceTypeOf(c) === 'wholesale';
 const lateText = (days) => `${days} day${days === 1 ? '' : 's'} late`;
 
 const LIST_FILTERS = [
@@ -147,9 +146,6 @@ function CustomerDetail({ customer, onChanged, onEdit }) {
         </TouchableOpacity>
       </View>
       <View style={[styles.chips, { marginTop: Spacing.sm }]}>
-        <Text style={[styles.tag, isWholesale(customer) && styles.tagWholesale]}>
-          {isWholesale(customer) ? 'Wholesale' : 'Retail'}
-        </Text>
         {distributor && (
           <>
             {!!customer.area && <Text style={styles.tag}>{customer.area}</Text>}
@@ -250,7 +246,6 @@ function CustomerForm({ customer, initialName = '', onSaved }) {
     phone: customer?.phone || '',
     address: customer?.address || '',
     area: customer?.area || '',
-    price_type: customer?.price_type || 'retail',
     payment_days: String(customer?.payment_days ?? 30),
     credit_limit: String(customer?.credit_limit ?? 10000),
   });
@@ -279,8 +274,6 @@ function CustomerForm({ customer, initialName = '', onSaved }) {
       )}
       <Field label="Phone" value={form.phone} onChangeText={set('phone')} keyboardType="phone-pad" />
       <Field label="Address" value={form.address} onChangeText={set('address')} multiline />
-      <Text style={styles.label}>Price Type</Text>
-      <Chips options={PRICE_TYPES} value={form.price_type} onChange={set('price_type')} />
       {distributor && (
         <>
           <Text style={styles.label}>Area / Route</Text>
@@ -432,7 +425,7 @@ export default function CustomersPanel({ onSelect, onClose, creditMode = false }
               <View style={{ flex: 1 }}>
                 <Text style={styles.billNo}>{c.name}</Text>
                 <Text style={styles.sub}>
-                  {[isWholesale(c) && 'Wholesale', distributor && c.area, c.phone].filter(Boolean).join(' • ') || 'No phone'}
+                  {[distributor && c.area, c.phone].filter(Boolean).join(' • ') || 'No phone'}
                 </Text>
                 {lateOf(c) ? (
                   <Text style={[styles.sub, styles.lateText]}>
@@ -498,6 +491,5 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: Spacing.md,
     borderWidth: 1.5, borderColor: Colors.accent, borderRadius: Radius.md, paddingVertical: 11,
   },
-  tagWholesale: { color: Colors.accent, backgroundColor: Colors.accentLight },
   billDue: { fontSize: FontSizes.md, fontWeight: '800', color: Colors.danger },
 });

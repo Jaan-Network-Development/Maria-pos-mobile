@@ -4,7 +4,7 @@ import {
   Alert, KeyboardAvoidingView, Platform, Switch,
 } from 'react-native';
 import { Colors, FontSizes, Spacing, Radius } from '../theme/colors';
-import { money, getCurrency, round2, priceTypeOf, isDistributor, isShopCustomer } from '../utils/format';
+import { money, getCurrency, round2, isDistributor, isShopCustomer } from '../utils/format';
 import { PAYMENT_METHODS, buildPayment } from '../utils/payments';
 import CustomersPanel from './CustomersPanel';
 import Icon from './Icon';
@@ -43,7 +43,7 @@ const blankRow = (key, method, amount = '') => ({
 });
 
 // Single or split payment for a bill. onConfirm(rows, customer)
-// The customer belongs to the cart (it sets the prices), so changing it here re-prices the bill.
+// The customer belongs to the cart, so changing it here changes it on the bill.
 export default function PaymentForm({ total, customer, onCustomerChange, processing, onCancel, onConfirm }) {
   const nextKey = useRef(1); // key 0 is the first row
   const newRow = (method, amount = '') => blankRow(nextKey.current++, method, amount);
@@ -59,9 +59,7 @@ export default function PaymentForm({ total, customer, onCustomerChange, process
       <CustomersPanel
         onSelect={(c) => {
           setPicking(false);
-          const repriced = priceTypeOf(c) !== priceTypeOf(customer);
           onCustomerChange(c);
-          if (repriced) Alert.alert('Prices Updated', `${c.name} buys at ${priceTypeOf(c)} prices, so the total was updated.`);
         }}
         onClose={() => setPicking(false)}
       />

@@ -24,6 +24,7 @@ const KEYS = {
   stockLog: '@mariapos_stock_log_v1',
   settings: '@mariapos_settings_v1',
   parkedCarts: '@mariapos_parked_carts_v1',
+  expenses: '@mariapos_expenses_v1',
   printer: 'printer_config',
 };
 export const STORAGE_PARKED_CARTS = KEYS.parkedCarts;
@@ -229,8 +230,57 @@ export const dataApi = {
   clearAll: async () => {
     await AsyncStorage.multiRemove([
       KEYS.products, KEYS.sales, KEYS.customers, KEYS.creditBills,
-      KEYS.repayments, KEYS.stockLog, KEYS.parkedCarts,
+      KEYS.repayments, KEYS.stockLog, KEYS.parkedCarts, KEYS.expenses,
     ]);
+  },
+};
+
+// ── Expenses API ── (rent, electricity, wages, ...)
+export const EXPENSE_CATEGORIES = ['Rent', 'Electricity', 'Wages', 'Transport', 'Supplies', 'Other'];
+
+const cleanExpense = (e) => {
+  const title = (e.title || '').trim();
+  if (!title) throw new Error('Enter what the expense was for.');
+  const amount = round2(num(e.amount));
+  if (!(amount > 0)) throw new Error('Enter an amount greater than 0.');
+  const date = (e.date || '').trim() || localDateKey(new Date());
+  if (!parseDateKey(date)) throw new Error('Enter the date as YYYY-MM-DD.');
+  return {
+    title,
+    amount,
+    category: EXPENSE_CATEGORIES.includes(e.category) ? e.category : 'Other',
+    date,
+    note: (e.note || '').trim(),
+  };
+};
+
+export const expensesApi = {
+  // Newest first
+  list: async () => {
+    const list = await getStored(KEYS.expenses);
+    return list.sort((a, b) => (b.date + b.created_at).localeCompare(a.date + a.created_at));
+  },
+
+  create: async (data) => {
+    const list = await getStored(KEYS.expenses);
+    const expense = { ...cleanExpense(data), id: uid('exp'), created_at: new Date().toISOString() };
+    list.push(expense);
+    await saveStored(KEYS.expenses, list);
+    return expense;
+  },
+
+  update: async (id, data) => {
+    const list = await getStored(KEYS.expenses);
+    const idx = list.findIndex((x) => x.id === id);
+    if (idx === -1) throw new Error('Expense not found.');
+    list[idx] = { ...list[idx], ...cleanExpense(data) };
+    await saveStored(KEYS.expenses, list);
+    return list[idx];
+  },
+
+  remove: async (id) => {
+    const list = await getStored(KEYS.expenses);
+    await saveStored(KEYS.expenses, list.filter((x) => x.id !== id));
   },
 };
 
@@ -698,6 +748,8 @@ export const salesApi = {
       return {
         ...i,
         cost: prod ? prod.cost || 0 : i.cost || 0,
+        // The wholesale price at sale time: the Sinhala bill's profit (ලාභය) is measured from it
+        wholesale_price: prod ? prod.wholesale_price || 0 : i.wholesale_price || 0,
         sku: prod?.sku || '',
         stock_untracked: isUnlimited(prod),
       };
